@@ -1,0 +1,440 @@
+*, *::before, *::after { box-sizing: border-box; }
+
+:root {
+  --bg: #0e0f12;
+  --panel: #16181d;
+  --line: #262a32;
+  --text: #e7e9ee;
+  --dim: #8b93a3;
+  --accent: #3186ff;
+  color-scheme: dark;
+}
+
+html, body, #root { height: 100%; margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+.app { display: flex; height: 100%; }
+
+/* ---------- stage ---------- */
+
+.stage {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  /* Generous padding is functional: it is the room a gizmo centre needs to be
+     parked outside the frame, which is how a radial blob becomes a ramp.
+     It scales down rather than crushing the frame on narrow viewports. */
+  padding: clamp(28px, 7vw, 92px);
+  min-width: 0;
+  position: relative;
+}
+
+.frame {
+  max-width: 100%;
+  max-height: 100%;
+  width: min(100%, 940px);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+}
+
+.frame[data-checker='on'] {
+  background-image:
+    linear-gradient(45deg, #2a2d34 25%, transparent 25%),
+    linear-gradient(-45deg, #2a2d34 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2a2d34 75%),
+    linear-gradient(-45deg, transparent 75%, #2a2d34 75%);
+  background-size: 18px 18px;
+  background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+}
+
+.frame canvas { display: block; width: 100%; height: 100%; }
+
+.placement-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.placement-layer[data-disabled='true'] {
+  pointer-events: none;
+  cursor: default;
+}
+
+.placement-handle {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: rgba(49, 134, 255, 0.2);
+  box-shadow:
+    0 0 0 2px rgba(49, 134, 255, 0.95),
+    0 3px 12px rgba(0, 0, 0, 0.42);
+  cursor: grab;
+}
+
+.placement-handle::before,
+.placement-handle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: #fff;
+  opacity: 0.9;
+  transform: translate(-50%, -50%);
+}
+
+.placement-handle::before { width: 10px; height: 1px; }
+.placement-handle::after { width: 1px; height: 10px; }
+.placement-handle:active { cursor: grabbing; }
+.placement-handle:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+
+.stage-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  margin: 0;
+  color: var(--dim);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.diagnostic-badge {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  padding: 5px 9px;
+  border-radius: 4px;
+  background: rgba(14, 15, 18, 0.84);
+  color: var(--text);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.quadrants {
+  position: absolute; inset: 0;
+  display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
+  pointer-events: none;
+}
+.quadrants span {
+  align-self: start; justify-self: start;
+  margin: 6px;
+  background: rgba(14, 15, 18, 0.82);
+  color: #e7e9ee;
+  font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase;
+  padding: 3px 7px; border-radius: 3px;
+}
+.quadrants span b { color: var(--accent); }
+.frame { position: relative; }
+
+.error {
+  position: absolute;
+  top: 16px; left: 50%; transform: translateX(-50%);
+  background: #3a1114; border: 1px solid #7d2027; color: #ffc7c9;
+  padding: 8px 14px; border-radius: 6px; max-width: 70%;
+}
+
+/* ---------- rail ---------- */
+
+.rail {
+  width: 296px;
+  flex: none;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  padding: 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.rail { gap: 0; padding: 0; }
+.rail h1 {
+  font-size: 13px; font-weight: 600; margin: 0; letter-spacing: 0.02em;
+  padding: 18px 18px 14px;
+}
+.rail h1 span { color: var(--dim); font-weight: 400; }
+
+/* ---------- panels ---------- */
+
+.panel { border-top: 1px solid var(--line); }
+
+.panel-head {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; padding: 11px 18px;
+  background: none; border: none; color: var(--text);
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.09em;
+}
+.panel-head:hover { background: #1b1e25; }
+.panel-head .chev { color: var(--dim); font-size: 9px; width: 9px; }
+.panel-head .panel-title { flex: 1; text-align: left; }
+.panel-badge {
+  font-style: normal; color: var(--dim);
+  text-transform: none; letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-body {
+  display: flex; flex-direction: column; gap: 18px;
+  padding: 4px 18px 20px;
+}
+
+section { display: flex; flex-direction: column; gap: 8px; }
+section.row { flex-direction: row; gap: 14px; }
+section.row > div { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+
+label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--dim);
+  display: flex;
+  justify-content: space-between;
+}
+label em { font-style: normal; color: var(--text); font-variant-numeric: tabular-nums; }
+
+textarea {
+  background: #0f1115; color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px;
+  padding: 9px; font: inherit; resize: vertical;
+}
+textarea:focus { outline: none; border-color: var(--accent); }
+
+input[type='range'] { width: 100%; accent-color: var(--accent); }
+input[type='color'] {
+  width: 34px; height: 22px; padding: 0;
+  border: 1px solid var(--line); border-radius: 4px;
+  background: transparent;
+}
+
+button { font: inherit; cursor: pointer; }
+
+.chips { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.chip {
+  height: 30px; border-radius: 5px;
+  border: 1px solid var(--line);
+  padding: 0;
+}
+.chip[data-on='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.segmented { display: flex; gap: 4px; }
+.segmented button {
+  flex: 1;
+  background: #0f1115; color: var(--dim);
+  border: 1px solid var(--line); border-radius: 5px;
+  padding: 6px 0;
+}
+.segmented button[data-on='true'] { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+.toggle {
+  align-self: flex-start;
+  background: #0f1115; color: var(--dim);
+  border: 1px solid var(--line); border-radius: 5px;
+  padding: 5px 14px;
+}
+.toggle[data-on='true'] { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+.disclose {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  padding: 2px 0;
+  color: var(--dim);
+  font-size: 11px;
+}
+.disclose:hover { color: var(--text); }
+
+.advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #0f1115;
+}
+
+.inline { display: flex; align-items: flex-end; gap: 12px; }
+.inline > div { display: flex; flex-direction: column; gap: 6px; }
+
+.export { flex-direction: row; gap: 6px; }
+.export button {
+  flex: 1;
+  background: #0f1115; color: var(--text);
+  border: 1px solid var(--line); border-radius: 5px; padding: 8px 0;
+}
+.export button:hover { border-color: var(--accent); }
+
+/* ---------- gizmo ---------- */
+
+.gizmo-host { position: absolute; inset: 0; touch-action: none; }
+.gizmo-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* .mesh must be listed too: an unmatched fill rule leaves SVG's default black. */
+.gizmo .box,
+.mesh .box {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.5);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 5;
+  pointer-events: none;
+}
+/* Invisible but hit-testable, so a region can be grabbed anywhere inside it. */
+.gizmo .body { fill: transparent; cursor: grab; }
+.gizmo[data-hover='true'] .box { stroke: rgba(255, 255, 255, 0.9); }
+
+.gizmo .stem { stroke: var(--accent); stroke-width: 1.5; pointer-events: none; }
+.gizmo .handle { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+.gizmo .handle.size { cursor: nwse-resize; }
+.gizmo .handle.round { cursor: ew-resize; }
+.gizmo .handle.rot { cursor: grab; }
+.gizmo .dot {
+  fill: #fff;
+  stroke: rgba(0, 0, 0, 0.45);
+  stroke-width: 1.5;
+  cursor: grab;
+}
+.gizmo[data-on='true'] .box,
+.mesh .box { stroke: var(--accent); stroke-dasharray: none; }
+.gizmo[data-on='true'] .dot { fill: var(--accent); stroke: #fff; }
+
+.gizmo .kill circle { fill: #d8464f; cursor: pointer; }
+.gizmo .kill path { stroke: #fff; stroke-width: 1.6; fill: none; pointer-events: none; }
+
+.brush {
+  fill: rgba(49, 134, 255, 0.1);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.mesh-line { stroke: rgba(49, 134, 255, 0.45); stroke-width: 1; pointer-events: none; }
+.mesh-dot {
+  fill: #0f1115;
+  stroke: var(--accent);
+  stroke-width: 2;
+  cursor: grab;
+  opacity: 0.75;
+}
+.mesh-dot:hover { opacity: 1; }
+.mesh-dot[data-moved='true'] { fill: var(--accent); stroke: #fff; opacity: 1; }
+
+.gizmo-host[data-brush] { cursor: crosshair; }
+.toggle.wide { align-self: stretch; text-align: center; }
+
+.regionlist { display: flex; flex-direction: column; gap: 4px; }
+.regionrow {
+  display: flex; align-items: center; gap: 8px;
+  background: #0f1115; color: var(--text);
+  border: 1px solid var(--line); border-radius: 5px;
+  padding: 6px 8px; text-align: left;
+}
+.regionrow[data-on='true'] { border-color: var(--accent); }
+.regionrow .rname { flex: 1; }
+.regionrow .tag {
+  font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 2px 5px; border-radius: 3px;
+  background: #24303f; color: var(--dim);
+}
+.regionrow .tag[data-spray='true'] { background: #2b2340; color: #b9a7ec; }
+.regionrow .rkill { color: var(--dim); padding: 0 2px; font-size: 15px; line-height: 1; }
+.regionrow .rkill:hover { color: #ff8b8b; }
+
+.linky {
+  background: none; border: none; padding: 0;
+  color: var(--accent); font-size: 10px; letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hint { margin: 0; font-size: 11px; line-height: 1.4; color: var(--dim); }
+
+.file-button {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 34px; padding: 7px 10px;
+  border: 1px solid var(--line); border-radius: 5px;
+  background: #0f1115; color: var(--text);
+  cursor: pointer; text-transform: none; letter-spacing: 0;
+}
+.file-button:hover { border-color: var(--accent); }
+.file-button input { display: none; }
+
+.diagnostic-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.diagnostic-grid button {
+  background: #0f1115; color: var(--dim);
+  border: 1px solid var(--line); border-radius: 5px;
+  padding: 6px 4px;
+}
+.diagnostic-grid button[data-on='true'] { background: var(--accent); color: #fff; border-color: var(--accent); }
+.diagnostic-grid button:first-child { grid-column: 1 / -1; }
+
+@media (max-width: 760px) {
+  .app { flex-direction: column; height: auto; min-height: 100%; }
+  .stage { min-height: 58vh; padding: 40px 24px 64px; }
+  .rail { width: 100%; border-left: 0; border-top: 1px solid var(--line); }
+}
+
+/* ---------- curve ---------- */
+
+.curve { width: 100%; touch-action: none; display: block; }
+.curve-bg { fill: #0f1115; stroke: var(--line); }
+.curve-grid line { stroke: var(--line); stroke-width: 1; }
+.curve-handle-line { stroke: var(--line); stroke-width: 1.5; }
+.curve-path { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+.curve-wrap { display: flex; flex-direction: column; gap: 8px; }
+.curve-knob {
+  fill: #fff;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  cursor: grab;
+}
+.curve-knob[data-end='true'] { fill: var(--accent); stroke: #fff; }
+
+/* ---------- xy pad ---------- */
+
+.xypad {
+  position: relative;
+  aspect-ratio: 1.6;
+  background: #0f1115;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  touch-action: none;
+  cursor: crosshair;
+  overflow: hidden;
+}
+.xypad-grid {
+  position: absolute; inset: 0;
+  background-image:
+    linear-gradient(to right, var(--line) 1px, transparent 1px),
+    linear-gradient(to top, var(--line) 1px, transparent 1px);
+  background-size: 25% 25%;
+  opacity: 0.55;
+}
+.xypad-dot {
+  position: absolute;
+  width: 12px; height: 12px; margin: 0 0 -6px -6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(49, 134, 255, 0.25);
+}
+.xypad-x, .xypad-y {
+  position: absolute;
+  font-size: 9px; letter-spacing: 0.06em;
+  color: var(--dim);
+  pointer-events: none;
+}
+.xypad-x { right: 6px; bottom: 4px; }
+.xypad-y { left: 6px; top: 4px; }
