@@ -602,7 +602,10 @@ export default function App() {
               ))}
             </div>
             {regions.length === 0 && (
-              <p className="hint">No regions &mdash; the effect applies evenly across the frame.</p>
+              <p className="hint">
+                No regions &mdash; plain artwork. Drag on the frame to draw one, or
+                use the spray brush, to put the gradient somewhere.
+              </p>
             )}
           </section>
 

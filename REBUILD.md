@@ -355,3 +355,29 @@ All phases implemented and verified by measurement (readback from the live canva
 
 Per-region curves, warp mesh, smear, noise warp, unbound canvas paint, any opacity/blend dilution
 control, and SVG contour-band export.
+
+### Follow-up fixes (post-acceptance)
+
+7. **Spray was binary — the shader read the wrong channel.** `spraySegment` paints white whose
+   density lives in **alpha**, but the mask was sampled as `.r`. Canvas uploads arrive
+   un-premultiplied, so red is 255 wherever any paint exists at all. Measured before the fix: rim
+   thickness 34 px at densities 0.03 / 0.12 / 0.35 / 0.90 — completely unresponsive. After: 3 / 8 /
+   16 / 32 px with chroma held at 211–254.
+8. **Softness read as grey mud.** The spray branch did `mix(solid, col, spray)`, lerping saturated
+   colour toward the near-black core (`mix(#09182E, #FEC700, 0.5)` = `#836F17`, olive). Removed;
+   drawn and sprayed regions now share one colour path and lightness is expressed as a NARROWER
+   band, per §2.3's measured "full saturation over small coverage".
+9. **Sprayed density no longer goes through the shared falloff curve.** That curve shapes a *drawn*
+   region's spatial falloff; a paint mask is already a falloff. Passing one through the other made
+   the brush a switch (default S maps 0.32 → 0.06 but 0.68 → 0.90). Spray uses density directly
+   with a mild `pow(e, 0.72)`.
+10. **Phantom contours in empty canvas.** The sub-pixel seed refinement `(0.5 - a) / gm` explodes on
+    near-threshold pixels with a shallow alpha gradient — `a = 0.4, gm = 0.005` threw a seed 20 px
+    away, so the distance field reported a contour 1 px from a spot where source alpha was 0, and a
+    full ramp blob rendered over empty background. The step is now clamped to ±1.5 px.
+
+### Behaviour change requested by the owner
+
+- **No regions now means NO effect** (plain artwork), not "applies evenly". Influence starts at 0
+  and only accumulates from regions, so the gradient is strictly opt-in. This supersedes the
+  §5 interaction note that deleting the last region leaves the effect applied evenly.

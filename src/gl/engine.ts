@@ -96,10 +96,19 @@ void main() {
 
   // Walk along the alpha gradient to where coverage crosses 0.5. This is what
   // keeps a hairline band from stair-stepping on antialiased glyph edges.
+  //
+  // The step MUST be clamped. A near-threshold pixel with a shallow gradient
+  // makes (0.5 - a)/gm explode — a = 0.4 with gm = 0.005 throws the seed 20px
+  // away, planting a phantom contour in empty canvas that then renders a full
+  // ramp blob where no letterform exists. The real crossing is within a pixel
+  // of a boundary pixel by definition.
   vec2 g = vec2(r - l, u - d) * 0.5;
   float gm = length(g);
   vec2 seed = p;
-  if (gm > 1e-4) seed = p + (g / gm) * ((0.5 - a) / gm);
+  if (gm > 1e-4) {
+    float step = clamp((0.5 - a) / gm, -1.5, 1.5);
+    seed = p + (g / gm) * step;
+  }
   outColor = vec4(seed, 0.0, 1.0);
 }`;
 
@@ -165,9 +174,10 @@ float sdRoundBox(vec2 p, vec2 b, float r) {
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
   float aspect = uRes.x / uRes.y;
-  float infl = 1.0;
-  if (uRegionCount > 0) {
-    infl = 0.0;
+  // No regions means NO effect — plain artwork. The effect is opt-in, applied
+  // only where a shape or spray puts it.
+  float infl = 0.0;
+  {
     for (int i = 0; i < MAX_REGIONS; i++) {
       if (i >= uRegionCount) break;
       vec4 a = uRegionA[i];
@@ -230,10 +240,10 @@ void main() {
   // Influence field. Regions combine with max(). A centre dragged off-frame
   // with a large radius flattens into a directional ramp — that is how one
   // gizmo covers both the radial and the linear reference layouts.
-  float infl = 1.0;
+  // No regions means NO effect — plain artwork. The effect is opt-in.
+  float infl = 0.0;
   float spray = 0.0;   // sprayed density, drives the deposition mapping
-  if (uRegionCount > 0) {
-    infl = 0.0;
+  {
     for (int i = 0; i < MAX_REGIONS; i++) {
       if (i >= uRegionCount) break;
       vec4 a = uRegionA[i];
