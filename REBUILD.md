@@ -381,3 +381,24 @@ control, and SVG contour-band export.
 - **No regions now means NO effect** (plain artwork), not "applies evenly". Influence starts at 0
   and only accumulates from regions, so the gradient is strictly opt-in. This supersedes the
   §5 interaction note that deleting the last region leaves the effect applied evenly.
+
+- **Lightness** (`uLight`, Effect panel). A lighter application, asked for as "less heavy…
+  in terms of transparency". §2.3 says light is *coverage, not opacity*, so this is mostly
+  coverage: the ramp reaches its core sooner inside the contour (less of the letter filled)
+  and the outer bleed thins fastest, with only a modest global alpha term (0.42) carrying
+  the literal transparency the request named. Measured sweep at intensity 0.04, one region:
+
+  | light | coloured px | peak chroma |
+  |------:|------------:|------------:|
+  | 0.0   | 44573       | 254         |
+  | 0.35  | 42731       | 194         |
+  | 0.7   | 34569       | 148         |
+  | 1.0   | 12210       | 124         |
+
+  Area falls 3.7×. Saturation *does* slide, so the top of the slider is a genuine wash —
+  §2.3's warning still applies up there. An earlier, coverage-only version held chroma
+  better but moved area only 7% across the whole range and read as no control at all.
+
+- **Clear canvas** — drops every region, spray mask and extent in one action, and is a
+  normal undo entry. Verified exact: 1 region / 44573 px → 0 / 0 → undo → 1 / 44573 with
+  the slider values unchanged; a shape region plus a sprayed region both clear to zero.

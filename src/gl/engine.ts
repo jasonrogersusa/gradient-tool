@@ -216,6 +216,7 @@ uniform sampler2D uBase;             // image-mode base artwork
 uniform vec2 uRes;
 uniform float uBandMax;              // ramp half-width at full influence, px
 uniform float uGrain;
+uniform float uLight;                // 0 = full weight, 1 = lightest touch
 uniform float uHasBase;
 uniform vec4 uRegionA[MAX_REGIONS];  // xy centre (uv), zw half-extents
 uniform vec4 uRegionB[MAX_REGIONS];  // x corner-radius frac, y rotation, z spray
@@ -296,6 +297,25 @@ void main() {
   float band = max(uBandMax * infl, 1.0);
   float t = clamp(0.5 + sd / (2.0 * band), 0.0, 1.0);
 
+  // "Lighter" means LESS COLOURED AREA, never weaker colour. Fading a
+  // saturated hue toward the near-black core is what read as muddy dilution
+  // before (REBUILD.md §2.3). Instead: inside the contour the ramp reaches the
+  // plain core sooner, and outside it the bleed thins so the background reads
+  // through. Hues stay fully saturated at every setting.
+  float alphaScale = 1.0;
+  if (uLight > 0.0) {
+    // 1. the artwork keeps more of its own colour: the ramp reaches the core
+    //    sooner inside the contour, so less of the letter is filled
+    if (t < 0.5) t *= 1.0 - 0.90 * uLight;
+    // 2. the whole ramp sits lighter on what is underneath. Kept deliberately
+    //    modest: §2.3 records that leaning on opacity alone reads as "diluted",
+    //    so most of the lightening has to come from (1) and (3) — less area,
+    //    same pigment — not from thinning the paint.
+    alphaScale = 1.0 - 0.42 * uLight;
+    // 3. and the outer bleed thins fastest, so it feathers into the background
+    alphaScale *= 1.0 - 0.62 * uLight * smoothstep(0.5, 1.0, t);
+  }
+
   vec4 c;
   if (uHasBase > 0.5) {
     // Image mode: the photograph is the artwork. The mask only says WHERE the
@@ -303,14 +323,16 @@ void main() {
     // would bury the photo under core colour. Only the rim is drawn, fading
     // out toward the interior so the subject reads through.
     c = texture(uLut, vec2(t, 0.5));
-    c.a *= smoothstep(0.0, 0.02, infl) * smoothstep(0.0, 0.35, t);
+    c.a *= smoothstep(0.0, 0.02, infl) * smoothstep(0.0, 0.35, t) * alphaScale;
   } else {
     // ONE colour path for drawn and sprayed alike. Lightness is expressed as
     // a NARROWER band (band = bandMax * infl above), never as colour faded
     // toward the core — lerping a saturated hue toward near-black is what
     // produced muddy grey. Measured references: full saturation over small
     // coverage (REBUILD.md §2.3).
-    c = mix(solid, texture(uLut, vec2(t, 0.5)), smoothstep(0.0, 0.02, infl));
+    vec4 ramp = texture(uLut, vec2(t, 0.5));
+    ramp.a *= alphaScale;
+    c = mix(solid, ramp, smoothstep(0.0, 0.02, infl));
   }
 
   // Composite source-over in straight alpha.
@@ -416,6 +438,8 @@ export type DrawParams = {
   melt: number;
   /** 0..1 */
   grain: number;
+  /** 0..1 — lighter touch: less coloured area, same saturation. */
+  light: number;
   /** 0..1 optical bloom on the coloured band only. 0 = pass skipped. */
   bloom: number;
   /** vec4 per region: centre x, y (uv), half-extents x, y (height units). */
@@ -728,6 +752,7 @@ export class Engine {
     gl.uniform2f(gl.getUniformLocation(this.progDraw, 'uRes'), w, h);
     gl.uniform1f(gl.getUniformLocation(this.progDraw, 'uBandMax'), params.bandMax);
     gl.uniform1f(gl.getUniformLocation(this.progDraw, 'uGrain'), params.grain);
+    gl.uniform1f(gl.getUniformLocation(this.progDraw, 'uLight'), params.light);
     gl.uniform1f(gl.getUniformLocation(this.progDraw, 'uHasBase'), params.hasBase ? 1 : 0);
     gl.uniform4fv(gl.getUniformLocation(this.progDraw, 'uBg'), new Float32Array(params.background));
     this.setRegionUniforms(this.progDraw, params);

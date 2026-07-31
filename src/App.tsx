@@ -75,6 +75,7 @@ export default function App() {
   const [melt, setMelt] = useState(0);
   const [grain, setGrain] = useState(0);
   const [bloom, setBloom] = useState(0);
+  const [light, setLight] = useState(0);
   const [aspect, setAspect] = useState('4x3');
   const [backgroundId, setBackgroundId] = useState('ref');
 
@@ -109,7 +110,7 @@ export default function App() {
   const history = useRef(new History());
   const undoParams = {
     text, weight, width, slant, round, tracking, lineHeight, align,
-    rampId, bandFrac, melt, grain, bloom, aspect, backgroundId, desaturate, curve,
+    rampId, bandFrac, melt, grain, bloom, light, aspect, backgroundId, desaturate, curve,
   };
   const paramsRef = useRef(undoParams);
   paramsRef.current = undoParams;
@@ -134,7 +135,8 @@ export default function App() {
     setText(p.text); setWeight(p.weight); setWidth(p.width); setSlant(p.slant);
     setRound(p.round); setTracking(p.tracking); setLineHeight(p.lineHeight);
     setAlign(p.align); setRampId(p.rampId); setBandFrac(p.bandFrac);
-    setMelt(p.melt); setGrain(p.grain); setBloom(p.bloom); setAspect(p.aspect);
+    setMelt(p.melt); setGrain(p.grain); setBloom(p.bloom); setLight(p.light);
+    setAspect(p.aspect);
     setBackgroundId(p.backgroundId); setDesaturate(p.desaturate);
     setCurve(p.curve);
     rasterSignature.current = '';
@@ -261,6 +263,7 @@ export default function App() {
       melt: melt * h * 0.05,
       grain,
       bloom,
+      light,
       regionsA: packedRegions.a,
       regionsB: packedRegions.b,
       regionCount: Math.min(regions.length, MAX_REGIONS),
@@ -270,7 +273,7 @@ export default function App() {
   }, [
     sizeFor, mode, textParams, imageVersion, maskMode, maskThreshold,
     maskSoftness, desaturate, image, maskImage, lut, curveLut, maskAtlas,
-    bandFrac, melt, grain, bloom, packedRegions, regions.length, background,
+    bandFrac, melt, grain, bloom, light, packedRegions, regions.length, background,
   ]);
 
   useEffect(() => {
@@ -304,6 +307,17 @@ export default function App() {
     masks.current.delete(id);
     extents.current.delete(id);
     if (sprayTarget.current === id) sprayTarget.current = null;
+    setMaskVersion((v) => v + 1);
+    setSelected(null);
+  }, []);
+
+  /** Wipes every region and its painted mask. Undoable like any other edit. */
+  const clearAll = useCallback(() => {
+    setRegions([]);
+    masks.current.clear();
+    extents.current.clear();
+    sprayTarget.current = null;
+    lastSpray.current = null;
     setMaskVersion((v) => v + 1);
     setSelected(null);
   }, []);
@@ -566,6 +580,13 @@ export default function App() {
             <label>Intensity <em>{Math.round((bandFrac / MAX_BAND) * 100)}</em></label>
             <input type="range" min={0} max={MAX_BAND} step={0.0005} value={bandFrac}
               onChange={(e) => { beginEdit('intensity'); setBandFrac(Number(e.target.value)); }} />
+            <label>Lightness <em>{Math.round(light * 100)}</em></label>
+            <input type="range" min={0} max={1} step={0.01} value={light}
+              onChange={(e) => { beginEdit('light'); setLight(Number(e.target.value)); }} />
+            <p className="hint">
+              A lighter touch shrinks how much area the colour covers &mdash; the hues
+              stay fully saturated rather than washing out to grey.
+            </p>
             <label>Melt <em>{Math.round(melt * 100)}</em></label>
             <input type="range" min={0} max={1} step={0.01} value={melt}
               onChange={(e) => { beginEdit('melt'); setMelt(Number(e.target.value)); }} />
@@ -581,6 +602,14 @@ export default function App() {
 
         <Panel title="Regions" badge={`${regions.length}/${MAX_REGIONS}`}>
           <section>
+            {regions.length > 0 && (
+              <button
+                className="linky"
+                onClick={() => { beginEdit('clear'); clearAll(); }}
+              >
+                clear canvas
+              </button>
+            )}
             <div className="regionlist">
               {regions.map((r, i) => (
                 <button
