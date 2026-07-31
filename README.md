@@ -8,7 +8,7 @@ The gradient is **opt-in and local**: it appears only where you draw a region or
 spray a brush, so you can apply it to one word, one letter, or one corner of an
 image rather than uniformly across the artwork.
 
-![screenshot](docs/screenshot.png)
+![Type with a chromatic contour gradient applied to one word](docs/screenshot.webp)
 
 ## How it works
 
