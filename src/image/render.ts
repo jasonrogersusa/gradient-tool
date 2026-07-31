@@ -41,8 +41,22 @@ export function renderImageLayers(
   softness: number,
   w: number,
   h: number,
+  /** 0 = untouched photo, 1 = fully monochrome. The references are near-mono:
+   *  a full-colour base swallows the glow (REBUILD.md §2.3). */
+  desaturate = 0,
 ): { base: HTMLCanvasElement; mask: HTMLCanvasElement } {
   const base = drawCover(image, image.naturalWidth, image.naturalHeight, w, h);
+  if (desaturate > 0) {
+    const bctx = base.getContext('2d', { willReadFrequently: true })!;
+    const bd = bctx.getImageData(0, 0, w, h);
+    for (let i = 0; i < bd.data.length; i += 4) {
+      const luma = bd.data[i] * 0.2126 + bd.data[i + 1] * 0.7152 + bd.data[i + 2] * 0.0722;
+      bd.data[i] += (luma - bd.data[i]) * desaturate;
+      bd.data[i + 1] += (luma - bd.data[i + 1]) * desaturate;
+      bd.data[i + 2] += (luma - bd.data[i + 2]) * desaturate;
+    }
+    bctx.putImageData(bd, 0, 0);
+  }
   const source = mode === 'manual' && maskImage
     ? drawCover(maskImage, maskImage.naturalWidth, maskImage.naturalHeight, w, h)
     : base;

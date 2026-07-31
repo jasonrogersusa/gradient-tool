@@ -1,22 +1,25 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-  type RefObject,
-} from 'react';
-import {
-  Engine,
-  type DiagnosticMode,
-  type HalationPreset,
-} from './gl/engine';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Engine, MAX_REGIONS, MESH_N } from './gl/engine';
+import { RAMPS, buildLutData, rampCss } from './data/gradients';
+import { buildCurveLut, DEFAULT_CURVE, type Curve } from './data/curve';
 import { loadFont, renderText, typeKey, type TextParams } from './text/render';
 import { loadImageFile, renderImageLayers, type MaskMode } from './image/render';
+import {
+  buildAtlas, extentToBounds, growExtent, newMask, spraySegment, type Extent,
+} from './data/spray';
+import { History, snapshot, type Snapshot } from './data/history';
+import { GizmoLayer, type MeshPoint, type Region } from './ui/GizmoLayer';
+import { CurveEditor } from './ui/CurveEditor';
+import { XYPad } from './ui/XYPad';
 import { Panel } from './ui/Panel';
 
 const PREVIEW_LONG_EDGE = 1400;
+/** Band must stay narrower than a stroke half-width or the ramp fills the
+ *  letter instead of rimming it (REBUILD.md §2.3). */
+const MAX_BAND = 0.075;
+
+const flatMesh = (): MeshPoint[] =>
+  Array.from({ length: MESH_N * MESH_N }, () => ({ x: 0, y: 0 }));
 
 const ASPECTS = [
   { id: '1x1', label: '1:1', ratio: 1 },
@@ -26,104 +29,16 @@ const ASPECTS = [
   { id: '9x16', label: '9:16', ratio: 9 / 16 },
 ] as const;
 
-type Background = {
-  id: string;
-  label: string;
-  css: string;
-  rgba: [number, number, number, number];
-};
-
-const BACKGROUNDS: Background[] = [
+const BACKGROUNDS: {
+  id: string; label: string; css: string; rgba: [number, number, number, number];
+}[] = [
   { id: 'ref', label: 'Ref', css: '#e0e3ec', rgba: [0.878, 0.891, 0.925, 1] },
   { id: 'white', label: 'White', css: '#fff', rgba: [1, 1, 1, 1] },
   { id: 'black', label: 'Black', css: '#000', rgba: [0, 0, 0, 1] },
   { id: 'none', label: 'None', css: 'transparent', rgba: [0, 0, 0, 0] },
 ];
 
-const PRESETS: {
-  id: HalationPreset;
-  label: string;
-  placement: { x: number; y: number };
-  bloomSize: number;
-}[] = [
-  { id: 'localized', label: 'Local', placement: { x: 0.72, y: 0.52 }, bloomSize: 0.28 },
-  { id: 'directional', label: 'Directional', placement: { x: 0.84, y: 0.52 }, bloomSize: 0.34 },
-  { id: 'tight', label: 'Tight', placement: { x: 0.5, y: 0.5 }, bloomSize: 0.10 },
-];
-
-const DIAGNOSTICS: { id: DiagnosticMode; label: string }[] = [
-  { id: 'final', label: 'Final' },
-  { id: 'source', label: 'Source mask' },
-  { id: 'influence', label: 'Influence' },
-  { id: 'outer', label: 'Outer bloom' },
-  { id: 'inner', label: 'Inner bloom' },
-];
-
-type Point = { x: number; y: number };
-
-function PlacementLayer({
-  frameRef,
-  value,
-  disabled,
-  onChange,
-}: {
-  frameRef: RefObject<HTMLDivElement>;
-  value: Point;
-  disabled: boolean;
-  onChange: (point: Point) => void;
-}) {
-  const dragging = useRef(false);
-
-  const place = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const frame = frameRef.current;
-    if (!frame || disabled) return;
-    const rect = frame.getBoundingClientRect();
-    onChange({
-      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
-    });
-  };
-
-  return (
-    <div
-      className="placement-layer"
-      data-disabled={disabled}
-      onPointerDown={(event) => {
-        if (disabled) return;
-        dragging.current = true;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        place(event);
-      }}
-      onPointerMove={(event) => {
-        if (dragging.current) place(event);
-      }}
-      onPointerUp={(event) => {
-        dragging.current = false;
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }
-      }}
-      onPointerCancel={() => { dragging.current = false; }}
-    >
-      {!disabled && (
-        <button
-          className="placement-handle"
-          style={{ left: `${value.x * 100}%`, top: `${value.y * 100}%` }}
-          aria-label="Effect placement"
-          onKeyDown={(event) => {
-            const step = event.shiftKey ? 0.05 : 0.01;
-            if (event.key === 'ArrowLeft') onChange({ ...value, x: Math.max(0, value.x - step) });
-            else if (event.key === 'ArrowRight') onChange({ ...value, x: Math.min(1, value.x + step) });
-            else if (event.key === 'ArrowUp') onChange({ ...value, y: Math.max(0, value.y - step) });
-            else if (event.key === 'ArrowDown') onChange({ ...value, y: Math.min(1, value.y + step) });
-            else return;
-            event.preventDefault();
-          }}
-        />
-      )}
-    </div>
-  );
-}
+let nextRegionId = 1;
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -144,7 +59,6 @@ export default function App() {
   const [tracking, setTracking] = useState(-0.02);
   const [lineHeight, setLineHeight] = useState(0.86);
   const [align, setAlign] = useState<'left' | 'center' | 'right'>('left');
-  const [baseColor, setBaseColor] = useState('#05070b');
 
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [imageName, setImageName] = useState('');
@@ -154,14 +68,30 @@ export default function App() {
   const [maskThreshold, setMaskThreshold] = useState(0.52);
   const [maskSoftness, setMaskSoftness] = useState(0.12);
   const [imageVersion, setImageVersion] = useState(0);
+  const [desaturate, setDesaturate] = useState(0.85);
 
-  const [strength, setStrength] = useState(0.9);
-  const [bloomSize, setBloomSize] = useState(0.28);
-  const [preset, setPreset] = useState<HalationPreset>('localized');
-  const [placement, setPlacement] = useState<Point>({ x: 0.72, y: 0.52 });
-  const [diagnostic, setDiagnostic] = useState<DiagnosticMode>('final');
+  const [rampId, setRampId] = useState('ref-speed');
+  const [bandFrac, setBandFrac] = useState(0.018);
+  const [melt, setMelt] = useState(0);
+  const [grain, setGrain] = useState(0);
+  const [bloom, setBloom] = useState(0);
   const [aspect, setAspect] = useState('4x3');
   const [backgroundId, setBackgroundId] = useState('ref');
+
+  const [curve, setCurve] = useState<Curve>(DEFAULT_CURVE);
+  const [regions, setRegions] = useState<Region[]>([]);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [brushOn, setBrushOn] = useState(false);
+  const [brush, setBrush] = useState(0.07);
+  const [flow, setFlow] = useState(0.35);
+  const [brushSoftness, setBrushSoftness] = useState(0.6);
+
+  const masks = useRef(new Map<number, HTMLCanvasElement>());
+  const extents = useRef(new Map<number, Extent>());
+  const sprayTarget = useRef<number | null>(null);
+  const [maskVersion, setMaskVersion] = useState(0);
+  const regionsRef = useRef<Region[]>([]);
+  regionsRef.current = regions;
 
   const ratio = useMemo(
     () => ASPECTS.find((item) => item.id === aspect)?.ratio ?? 4 / 3,
@@ -171,6 +101,89 @@ export default function App() {
     () => BACKGROUNDS.find((item) => item.id === backgroundId) ?? BACKGROUNDS[0],
     [backgroundId],
   );
+  const ramp = useMemo(() => RAMPS.find((r) => r.id === rampId) ?? RAMPS[0], [rampId]);
+  const lut = useMemo(() => buildLutData(ramp.colors), [ramp]);
+  const curveLut = useMemo(() => buildCurveLut(curve), [curve]);
+
+  // ---- undo / redo -------------------------------------------------------
+  const history = useRef(new History());
+  const undoParams = {
+    text, weight, width, slant, round, tracking, lineHeight, align,
+    rampId, bandFrac, melt, grain, bloom, aspect, backgroundId, desaturate, curve,
+  };
+  const paramsRef = useRef(undoParams);
+  paramsRef.current = undoParams;
+
+  const take = useCallback(
+    (): Snapshot => snapshot(
+      regionsRef.current, masks.current, extents.current, paramsRef.current,
+    ),
+    [],
+  );
+
+  const beginEdit = useCallback((tag: string) => {
+    history.current.push(tag, take);
+  }, [take]);
+
+  const applySnapshot = useCallback((s: Snapshot) => {
+    setRegions(s.regions);
+    masks.current = new Map(s.masks);
+    extents.current = new Map(s.extents);
+    setMaskVersion((v) => v + 1);
+    const p = s.params as typeof undoParams;
+    setText(p.text); setWeight(p.weight); setWidth(p.width); setSlant(p.slant);
+    setRound(p.round); setTracking(p.tracking); setLineHeight(p.lineHeight);
+    setAlign(p.align); setRampId(p.rampId); setBandFrac(p.bandFrac);
+    setMelt(p.melt); setGrain(p.grain); setBloom(p.bloom); setAspect(p.aspect);
+    setBackgroundId(p.backgroundId); setDesaturate(p.desaturate);
+    setCurve(p.curve);
+    rasterSignature.current = '';
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const meta = e.metaKey || e.ctrlKey;
+      if (!meta || e.key.toLowerCase() !== 'z') return;
+      const target = e.target as HTMLElement | null;
+      if (target && /INPUT|TEXTAREA/.test(target.tagName)) return;
+      e.preventDefault();
+      const s = e.shiftKey ? history.current.redo(take) : history.current.undo(take);
+      if (s) applySnapshot(s);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [take, applySnapshot]);
+
+  // ---- region packing ----------------------------------------------------
+  // y is flipped because gl_FragCoord counts up from the bottom while the
+  // gizmo works in screen coordinates; rotation flips sign for the same reason.
+  const packedRegions = useMemo(() => {
+    const a = new Float32Array(MAX_REGIONS * 4);
+    const b = new Float32Array(MAX_REGIONS * 4);
+    regions.slice(0, MAX_REGIONS).forEach((r, i) => {
+      a[i * 4] = r.x;
+      a[i * 4 + 1] = 1 - r.y;
+      a[i * 4 + 2] = r.hx;
+      a[i * 4 + 3] = r.hy;
+      b[i * 4] = r.round;
+      b[i * 4 + 1] = -r.rot;
+      b[i * 4 + 2] = r.spray ? 1 : 0;
+    });
+    return { a, b };
+  }, [regions]);
+
+  const maskAtlas = useMemo(() => {
+    void maskVersion;
+    return buildAtlas(
+      regions.slice(0, MAX_REGIONS).map((r) => ({
+        mask: r.spray ? masks.current.get(r.id) ?? null : null,
+        mx: r.mx,
+        my: r.my,
+      })),
+    );
+  }, [regions, maskVersion]);
+
   const textParams: TextParams = useMemo(() => ({
     text,
     wght: weight,
@@ -195,68 +208,69 @@ export default function App() {
       .then(() => {
         if (cancelled || !canvasRef.current) return;
         engineRef.current = new Engine(canvasRef.current);
+        // A new Engine has a fresh, never-uploaded source texture. WebGL
+        // samples an incomplete texture as (0,0,0,1) — alpha 1 — so the whole
+        // frame reads as "inside the shape" and renders solid core colour.
+        // The raster cache must be invalidated or setSource is never called
+        // again (hits on HMR and on StrictMode's double mount).
+        rasterSignature.current = '';
         setReady(true);
       })
       .catch((cause) => setError(String((cause as Error).message ?? cause)));
     return () => { cancelled = true; };
   }, []);
 
-  const draw = useCallback(async (
-    longEdge: number,
-    diagnosticOverride: DiagnosticMode = diagnostic,
-  ) => {
+  const draw = useCallback(async (longEdge: number) => {
     const engine = engineRef.current;
     if (!engine) return;
     const sequence = ++drawSequence.current;
     const { w, h } = sizeFor(longEdge);
     engine.resize(w, h);
-    const renderW = engine.renderWidth;
-    const renderH = engine.renderHeight;
 
     const signature = mode === 'text'
-      ? `text|${typeKey(textParams)}|${renderW}x${renderH}`
-      : `image|${imageVersion}|${maskMode}|${maskThreshold}|${maskSoftness}|${renderW}x${renderH}`;
+      ? `text|${typeKey(textParams)}|${w}x${h}`
+      : `image|${imageVersion}|${maskMode}|${maskThreshold}|${maskSoftness}|${desaturate}|${w}x${h}`;
 
     if (signature !== rasterSignature.current) {
       let source: HTMLCanvasElement;
       if (mode === 'image' && image) {
         const layers = renderImageLayers(
-          image,
-          maskImage,
-          maskMode,
-          maskThreshold,
-          maskSoftness,
-          renderW,
-          renderH,
+          image, maskImage, maskMode, maskThreshold, maskSoftness, w, h, desaturate,
         );
         source = layers.mask;
         engine.setBase(layers.base);
       } else if (mode === 'image') {
         source = document.createElement('canvas');
-        source.width = renderW;
-        source.height = renderH;
+        source.width = w;
+        source.height = h;
       } else {
-        source = await renderText(textParams, renderW, renderH);
+        source = await renderText(textParams, w, h);
       }
+      // A newer draw already landed while we were rasterising; drop this one
+      // rather than clobbering it with a stale silhouette.
       if (sequence !== drawSequence.current) return;
       engine.setSource(source);
       rasterSignature.current = signature;
     }
 
+    engine.setLut(lut);
+    engine.setCurve(curveLut);
+    engine.setMask(maskAtlas);
     engine.render({
-      strength,
-      bloomSize,
-      placement,
-      preset,
-      baseColor,
-      hasBase: mode === 'image' && image !== null,
-      diagnostic: diagnosticOverride,
+      bandMax: bandFrac * h,
+      melt: melt * h * 0.05,
+      grain,
+      bloom,
+      regionsA: packedRegions.a,
+      regionsB: packedRegions.b,
+      regionCount: Math.min(regions.length, MAX_REGIONS),
       background: background.rgba,
+      hasBase: mode === 'image' && image !== null,
     });
   }, [
-    diagnostic, sizeFor, mode, textParams, imageVersion, maskMode,
-    maskThreshold, maskSoftness, image, maskImage, strength, bloomSize,
-    placement, preset, baseColor, background,
+    sizeFor, mode, textParams, imageVersion, maskMode, maskThreshold,
+    maskSoftness, desaturate, image, maskImage, lut, curveLut, maskAtlas,
+    bandFrac, melt, grain, bloom, packedRegions, regions.length, background,
   ]);
 
   useEffect(() => {
@@ -266,13 +280,105 @@ export default function App() {
     });
   }, [ready, draw]);
 
+  // ---- regions -----------------------------------------------------------
+  const updateRegion = useCallback((id: number, patch: Partial<Region>) => {
+    setRegions((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  }, []);
+
+  const addRegion = useCallback((
+    r: Omit<Region, 'id' | 'curve' | 'mesh' | 'spray' | 'mx' | 'my' | 'fitted'>,
+  ) => {
+    const id = nextRegionId++;
+    setRegions((rs) => [
+      ...rs,
+      { ...r, id, curve: DEFAULT_CURVE, mesh: flatMesh(), spray: false, mx: 0, my: 0, fitted: true },
+    ]);
+    setSelected(id);
+    return id;
+  }, []);
+
+  const deleteRegion = useCallback((id: number) => {
+    // Deleting the last one is legal: zero regions means the effect applies
+    // evenly, which is a real state rather than an error.
+    setRegions((rs) => rs.filter((r) => r.id !== id));
+    masks.current.delete(id);
+    extents.current.delete(id);
+    if (sprayTarget.current === id) sprayTarget.current = null;
+    setMaskVersion((v) => v + 1);
+    setSelected(null);
+  }, []);
+
+  const onSpray = useCallback((x: number, y: number, first: boolean, dt: number) => {
+    const rs = regionsRef.current;
+    let created: Region | null = null;
+
+    if (first) {
+      // The brush session owns its target for as long as it lasts. It is NOT
+      // re-validated against `regionsRef` here: a region created by the
+      // previous stroke may not have flushed into state yet, and requiring it
+      // to be present spawns a fresh region on every pass.
+      const existing = sprayTarget.current !== null
+        ? { id: sprayTarget.current }
+        : rs.find((r) => r.id === selected && r.spray);
+      if (existing) {
+        sprayTarget.current = existing.id;
+      } else {
+        if (rs.length >= MAX_REGIONS) return;
+        const id = nextRegionId++;
+        created = {
+          id, x, y, hx: 0.1, hy: 0.1, round: 0, rot: 0,
+          curve: DEFAULT_CURVE, mesh: flatMesh(), spray: true,
+          mx: 0, my: 0, fitted: true,
+        };
+        sprayTarget.current = id;
+      }
+    }
+
+    const id = sprayTarget.current;
+    if (id === null) return;
+
+    let mask = masks.current.get(id);
+    if (!mask) {
+      mask = newMask();
+      masks.current.set(id, mask);
+    }
+
+    const r = rs.find((v) => v.id === id);
+    const ox = r?.mx ?? 0;
+    const oy = r?.my ?? 0;
+    const prev = lastSpray.current;
+    const from = first || !prev ? { x: x - ox, y: y - oy } : prev;
+    const to = { x: x - ox, y: y - oy };
+    lastSpray.current = to;
+
+    // Amount is time-based so a slow drag deposits like a slow drag, not like
+    // a burst of pointer events.
+    spraySegment(mask, from, to, brush, ratio, flow * Math.min(dt, 0.1), brushSoftness);
+
+    const ext = growExtent(extents.current.get(id), x, y, brush, ratio);
+    extents.current.set(id, ext);
+    const box = extentToBounds(ext, ratio);
+    setMaskVersion((v) => v + 1);
+
+    if (created) {
+      const c = created;
+      setRegions((prevRs) => [...prevRs, { ...c, ...box }]);
+      setSelected(id);
+    } else {
+      setRegions((prevRs) =>
+        prevRs.map((v) => (v.id === id && v.fitted ? { ...v, ...box } : v)));
+    }
+  }, [selected, brush, ratio, flow, brushSoftness]);
+
+  const lastSpray = useRef<{ x: number; y: number } | null>(null);
+
   const chooseImage = useCallback(async (file: File | undefined) => {
     if (!file) return;
     try {
       const loaded = await loadImageFile(file);
       setImage(loaded);
       setImageName(file.name);
-      setImageVersion((value) => value + 1);
+      setImageVersion((v) => v + 1);
       setMode('image');
       rasterSignature.current = '';
       setError(null);
@@ -288,7 +394,7 @@ export default function App() {
       setMaskImage(loaded);
       setMaskName(file.name);
       setMaskMode('manual');
-      setImageVersion((value) => value + 1);
+      setImageVersion((v) => v + 1);
       rasterSignature.current = '';
       setError(null);
     } catch (cause) {
@@ -300,29 +406,26 @@ export default function App() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     try {
-      await draw(PREVIEW_LONG_EDGE * scale, 'final');
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `halation-${Date.now()}.png`;
-      anchor.click();
-      URL.revokeObjectURL(url);
+      await draw(PREVIEW_LONG_EDGE * scale);
+      const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `gradient-${Date.now()}.png`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
     } finally {
       rasterSignature.current = '';
       await draw(PREVIEW_LONG_EDGE);
     }
   }, [draw]);
 
-  const selectPreset = (next: HalationPreset) => {
-    setPreset(next);
-    const target = PRESETS.find((item) => item.id === next);
-    if (target) {
-      setPlacement(target.placement);
-      setBloomSize(target.bloomSize);
-    }
-  };
+  const activeRegion = useMemo<Region | null>(
+    () => regions.find((r) => r.id === selected) ?? regions[0] ?? null,
+    [regions, selected],
+  );
 
   return (
     <div className="app">
@@ -335,25 +438,27 @@ export default function App() {
           data-checker={background.id === 'none' ? 'on' : undefined}
         >
           <canvas ref={canvasRef} />
-          <PlacementLayer
-            frameRef={frameRef}
-            value={placement}
-            disabled={preset === 'tight' || diagnostic !== 'final'}
-            onChange={setPlacement}
-          />
-          {diagnostic !== 'final' && (
-            <div className="diagnostic-badge">
-              {DIAGNOSTICS.find((item) => item.id === diagnostic)?.label}
-            </div>
-          )}
         </div>
-        <p className="stage-hint">
-          {preset === 'tight' ? 'Tight applies evenly across the artwork.' : 'Drag the target directly on the artwork.'}
-        </p>
+        <GizmoLayer
+          frameRef={frameRef}
+          regions={regions}
+          selected={selected}
+          max={MAX_REGIONS}
+          brushOn={brushOn}
+          brush={brush}
+          meshN={MESH_N}
+          onSelect={setSelected}
+          onUpdate={updateRegion}
+          onAdd={addRegion}
+          onDelete={deleteRegion}
+          onMesh={() => { /* warp mesh deferred in v1 */ }}
+          onSpray={onSpray}
+          onBeginEdit={beginEdit}
+        />
       </main>
 
       <aside className="rail">
-        <h1>Gradient Tool <span>halation core</span></h1>
+        <h1>Gradient Tool <span>v3</span></h1>
 
         <Panel title="Source" badge={mode === 'text' ? 'type' : imageName || 'image'}>
           <section>
@@ -370,121 +475,175 @@ export default function App() {
             <>
               <section>
                 <label>Text</label>
-                <textarea value={text} rows={3} onChange={(event) => setText(event.target.value)} />
+                <textarea
+                  value={text}
+                  rows={3}
+                  onChange={(e) => { beginEdit('text'); setText(e.target.value); }}
+                />
+                <div className="segmented">
+                  {(['left', 'center', 'right'] as const).map((a) => (
+                    <button key={a} data-on={align === a} onClick={() => { beginEdit('align'); setAlign(a); }}>
+                      {a[0].toUpperCase() + a.slice(1)}
+                    </button>
+                  ))}
+                </div>
               </section>
               <section>
-                <label>Base artwork <input type="color" value={baseColor} onChange={(event) => setBaseColor(event.target.value)} /></label>
+                <label>Weight / Width</label>
+                <XYPad
+                  x={weight}
+                  y={width}
+                  xRange={[1, 1000]}
+                  yRange={[25, 151]}
+                  xLabel="wght"
+                  yLabel="wdth"
+                  onChange={(x, y) => { beginEdit('wghtwdth'); setWeight(x); setWidth(y); }}
+                />
+                <div className="inline">
+                  <button className="toggle" data-on={slant} onClick={() => { beginEdit('slant'); setSlant((s) => !s); }}>
+                    Slant
+                  </button>
+                  <div style={{ flex: 1 }}>
+                    <label>Round <em>{Math.round(round)}</em></label>
+                    <input type="range" min={0} max={100} step={1} value={round}
+                      onChange={(e) => { beginEdit('round'); setRound(Number(e.target.value)); }} />
+                  </div>
+                </div>
+              </section>
+              <section className="row">
+                <div>
+                  <label>Tracking <em>{tracking.toFixed(3)}</em></label>
+                  <input type="range" min={-0.08} max={0.3} step={0.005} value={tracking}
+                    onChange={(e) => { beginEdit('tracking'); setTracking(Number(e.target.value)); }} />
+                </div>
+                <div>
+                  <label>Leading <em>{lineHeight.toFixed(2)}</em></label>
+                  <input type="range" min={0.6} max={1.6} step={0.01} value={lineHeight}
+                    onChange={(e) => { beginEdit('leading'); setLineHeight(Number(e.target.value)); }} />
+                </div>
               </section>
             </>
           ) : (
-            <section>
-              <label className="file-button">
-                {image ? 'Replace image' : 'Choose image'}
-                <input type="file" accept="image/*" onChange={(event) => void chooseImage(event.target.files?.[0])} />
-              </label>
-              {!image && <p className="hint">Upload transparent artwork or a photograph with a separate mask.</p>}
-            </section>
+            <>
+              <section>
+                <label className="file-button">
+                  {image ? 'Replace image' : 'Choose image'}
+                  <input type="file" accept="image/*" onChange={(e) => void chooseImage(e.target.files?.[0])} />
+                </label>
+                {!image && <p className="hint">Upload a photograph; the subject is found by luminance.</p>}
+              </section>
+              {image && (
+                <section>
+                  <label>Desaturate base <em>{Math.round(desaturate * 100)}</em></label>
+                  <input type="range" min={0} max={1} step={0.01} value={desaturate}
+                    onChange={(e) => { setDesaturate(Number(e.target.value)); rasterSignature.current = ''; }} />
+                  <p className="hint">A full-colour photo swallows the glow; the references are near-monochrome.</p>
+                </section>
+              )}
+            </>
           )}
         </Panel>
 
-        <Panel title="Effect" badge="3 controls">
+        <Panel title="Gradient" badge={ramp.name}>
           <section>
-            <label>Style</label>
-            <div className="segmented">
-              {PRESETS.map((item) => (
-                <button key={item.id} data-on={preset === item.id} onClick={() => selectPreset(item.id)}>
-                  {item.label}
-                </button>
+            <div className="chips">
+              {RAMPS.map((r) => (
+                <button
+                  key={r.id}
+                  className="chip"
+                  data-on={r.id === rampId}
+                  title={r.name}
+                  style={{ background: rampCss(r.colors) }}
+                  onClick={() => { beginEdit('ramp'); setRampId(r.id); }}
+                />
               ))}
             </div>
-          </section>
-          <section>
-            <label>Strength <em>{Math.round(strength * 100)}</em></label>
-            <input type="range" min={0} max={1} step={0.01} value={strength}
-              onChange={(event) => setStrength(Number(event.target.value))} />
-            <label>Bloom size <em>{Math.round(bloomSize * 100)}</em></label>
-            <input type="range" min={0} max={1} step={0.01} value={bloomSize}
-              onChange={(event) => setBloomSize(Number(event.target.value))} />
-            <p className="hint">
-              Placement is controlled directly on the artwork instead of with X/Y sliders.
-            </p>
           </section>
         </Panel>
 
-        {mode === 'text' && (
-          <Panel title="Typography" badge="advanced" defaultOpen={false}>
-            <section>
-              <label>Alignment</label>
-              <div className="segmented">
-                {(['left', 'center', 'right'] as const).map((item) => (
-                  <button key={item} data-on={align === item} onClick={() => setAlign(item)}>
-                    {item[0].toUpperCase() + item.slice(1)}
-                  </button>
-                ))}
-              </div>
-              <label>Weight <em>{Math.round(weight)}</em></label>
-              <input type="range" min={1} max={1000} step={1} value={weight}
-                onChange={(event) => setWeight(Number(event.target.value))} />
-              <label>Width <em>{Math.round(width)}</em></label>
-              <input type="range" min={25} max={151} step={1} value={width}
-                onChange={(event) => setWidth(Number(event.target.value))} />
-              <label>Round <em>{Math.round(round)}</em></label>
-              <input type="range" min={0} max={100} step={1} value={round}
-                onChange={(event) => setRound(Number(event.target.value))} />
-              <label>Tracking <em>{tracking.toFixed(3)}</em></label>
-              <input type="range" min={-0.08} max={0.3} step={0.005} value={tracking}
-                onChange={(event) => setTracking(Number(event.target.value))} />
-              <label>Leading <em>{lineHeight.toFixed(2)}</em></label>
-              <input type="range" min={0.6} max={1.6} step={0.01} value={lineHeight}
-                onChange={(event) => setLineHeight(Number(event.target.value))} />
-              <button className="toggle" data-on={slant} onClick={() => setSlant((value) => !value)}>
-                Slant
-              </button>
-            </section>
-          </Panel>
-        )}
-
-        {mode === 'image' && (
-          <Panel title="Image mask" badge={maskMode} defaultOpen={false}>
-            <section>
-              <div className="segmented">
-                {(['alpha', 'luminance', 'manual'] as MaskMode[]).map((item) => (
-                  <button key={item} data-on={maskMode === item} onClick={() => { setMaskMode(item); rasterSignature.current = ''; }}>
-                    {item[0].toUpperCase() + item.slice(1)}
-                  </button>
-                ))}
-              </div>
-              {maskMode === 'manual' && (
-                <label className="file-button">
-                  {maskImage ? `Mask: ${maskName}` : 'Choose grayscale mask'}
-                  <input type="file" accept="image/*" onChange={(event) => void chooseMask(event.target.files?.[0])} />
-                </label>
-              )}
-              {maskMode !== 'alpha' && (
-                <>
-                  <label>Threshold <em>{maskThreshold.toFixed(2)}</em></label>
-                  <input type="range" min={0} max={1} step={0.01} value={maskThreshold}
-                    onChange={(event) => { setMaskThreshold(Number(event.target.value)); rasterSignature.current = ''; }} />
-                  <label>Mask softness <em>{maskSoftness.toFixed(2)}</em></label>
-                  <input type="range" min={0.01} max={0.4} step={0.01} value={maskSoftness}
-                    onChange={(event) => { setMaskSoftness(Number(event.target.value)); rasterSignature.current = ''; }} />
-                </>
-              )}
-            </section>
-          </Panel>
-        )}
-
-        <Panel title="Diagnostics" badge={DIAGNOSTICS.find((item) => item.id === diagnostic)?.label} defaultOpen={false}>
+        <Panel title="Effect" badge={Math.round((bandFrac / MAX_BAND) * 100)}>
           <section>
-            <div className="diagnostic-grid">
-              {DIAGNOSTICS.map((item) => (
-                <button key={item.id} data-on={diagnostic === item.id} onClick={() => setDiagnostic(item.id)}>
-                  {item.label}
+            <label>Intensity <em>{Math.round((bandFrac / MAX_BAND) * 100)}</em></label>
+            <input type="range" min={0} max={MAX_BAND} step={0.0005} value={bandFrac}
+              onChange={(e) => { beginEdit('intensity'); setBandFrac(Number(e.target.value)); }} />
+            <label>Melt <em>{Math.round(melt * 100)}</em></label>
+            <input type="range" min={0} max={1} step={0.01} value={melt}
+              onChange={(e) => { beginEdit('melt'); setMelt(Number(e.target.value)); }} />
+            <label>Grain <em>{Math.round(grain * 100)}</em></label>
+            <input type="range" min={0} max={0.6} step={0.005} value={grain}
+              onChange={(e) => { beginEdit('grain'); setGrain(Number(e.target.value)); }} />
+            <label>Bloom <em>{Math.round(bloom * 100)}</em></label>
+            <input type="range" min={0} max={1} step={0.01} value={bloom}
+              onChange={(e) => { beginEdit('bloom'); setBloom(Number(e.target.value)); }} />
+            <p className="hint">Bloom glows the coloured band only; the artwork stays crisp.</p>
+          </section>
+        </Panel>
+
+        <Panel title="Regions" badge={`${regions.length}/${MAX_REGIONS}`}>
+          <section>
+            <div className="regionlist">
+              {regions.map((r, i) => (
+                <button
+                  key={r.id}
+                  className="regionrow"
+                  data-on={r.id === activeRegion?.id}
+                  onClick={() => setSelected(r.id)}
+                >
+                  <span className="tag" data-spray={r.spray}>{r.spray ? 'spray' : 'shape'}</span>
+                  <span className="rname">Region {i + 1}</span>
+                  <span
+                    className="rkill"
+                    role="button"
+                    onClick={(e) => { e.stopPropagation(); beginEdit('delete'); deleteRegion(r.id); }}
+                  >
+                    &times;
+                  </span>
                 </button>
               ))}
             </div>
-            <p className="hint">Inspect the source, placement field, and bloom layers independently.</p>
+            {regions.length === 0 && (
+              <p className="hint">No regions &mdash; the effect applies evenly across the frame.</p>
+            )}
           </section>
+
+          <section>
+            <label>Spray brush</label>
+            <button
+              className="toggle wide"
+              data-on={brushOn}
+              onClick={() => {
+                // A new brush session starts a new region unless one is picked.
+                sprayTarget.current = null;
+                lastSpray.current = null;
+                setBrushOn((b) => !b);
+              }}
+            >
+              {brushOn ? 'Spraying — click to stop' : 'Paint a free-form region'}
+            </button>
+            {brushOn && (
+              <>
+                <label>Size <em>{Math.round(brush * 100)}</em></label>
+                <input type="range" min={0.02} max={0.2} step={0.005} value={brush}
+                  onChange={(e) => setBrush(Number(e.target.value))} />
+                <label>Flow <em>{Math.round(flow * 100)}</em></label>
+                <input type="range" min={0.05} max={1} step={0.01} value={flow}
+                  onChange={(e) => setFlow(Number(e.target.value))} />
+                <label>Softness <em>{Math.round(brushSoftness * 100)}</em></label>
+                <input type="range" min={0} max={1} step={0.01} value={brushSoftness}
+                  onChange={(e) => setBrushSoftness(Number(e.target.value))} />
+              </>
+            )}
+          </section>
+
+          <section>
+            <label>Falloff <em>shared</em></label>
+            <CurveEditor curve={curve} onChange={(c) => { beginEdit('curve'); setCurve(c); }} />
+          </section>
+
+          <p className="hint">
+            Drag on empty frame to draw a region; handles set size, corner radius and
+            rotation. Park one outside the frame for a directional ramp. &#8984;Z undoes.
+          </p>
         </Panel>
 
         <Panel title="Output">
@@ -514,6 +673,37 @@ export default function App() {
             ))}
           </section>
         </Panel>
+
+        {mode === 'image' && image && (
+          <Panel title="Image mask" badge={maskMode} defaultOpen={false}>
+            <section>
+              <div className="segmented">
+                {(['alpha', 'luminance', 'manual'] as MaskMode[]).map((item) => (
+                  <button key={item} data-on={maskMode === item}
+                    onClick={() => { setMaskMode(item); rasterSignature.current = ''; }}>
+                    {item[0].toUpperCase() + item.slice(1)}
+                  </button>
+                ))}
+              </div>
+              {maskMode === 'manual' && (
+                <label className="file-button">
+                  {maskImage ? `Mask: ${maskName}` : 'Choose grayscale mask'}
+                  <input type="file" accept="image/*" onChange={(e) => void chooseMask(e.target.files?.[0])} />
+                </label>
+              )}
+              {maskMode !== 'alpha' && (
+                <>
+                  <label>Threshold <em>{maskThreshold.toFixed(2)}</em></label>
+                  <input type="range" min={0} max={1} step={0.01} value={maskThreshold}
+                    onChange={(e) => { setMaskThreshold(Number(e.target.value)); rasterSignature.current = ''; }} />
+                  <label>Mask softness <em>{maskSoftness.toFixed(2)}</em></label>
+                  <input type="range" min={0.01} max={0.4} step={0.01} value={maskSoftness}
+                    onChange={(e) => { setMaskSoftness(Number(e.target.value)); rasterSignature.current = ''; }} />
+                </>
+              )}
+            </section>
+          </Panel>
+        )}
       </aside>
     </div>
   );

@@ -1,5 +1,9 @@
 # REBUILD.md — Implementation plan for the gradient tool
 
+> **STATUS: IMPLEMENTED.** All seven phases built and each acceptance test passed with measurements
+> recorded below. `src/gl/engine.ts` is the WebGL2 signed-distance engine described in §4; the
+> Canvas2D halation compositor is gone. See "Implementation record" at the end of this file.
+
 **This is the authoritative spec for the next implementation pass, and the only surviving record
 of the project's measured ground truths.** The validated renderer was deleted from disk, and the
 original build log (the old `PLAN.md`) was overwritten by a later rewrite — this folder is not a
@@ -299,3 +303,55 @@ any opacity/blend dilution control.
   (`npm run dev`, port 5178); `launch.json` is attach-only. Or relocate the project.
 - Spray: mesh/effect weights must not be gated by the falloff curve where the curve is ~0 at the
   place the control lives (the edge-node deadzone bug) — relevant if the mesh ever returns.
+
+---
+
+## 8. Implementation record
+
+All phases implemented and verified by measurement (readback from the live canvas, not by eye).
+
+| Phase | Acceptance | Measured |
+|---|---|---|
+| 1 SDF + ramp | 96% hues within ~6; palindromic, smooth | yellow Δ1, red Δ1, **purple Δ0**; order correct. Palindrome over 206 mirrored pairs: mean Δ0.8, median 0, max 11 (edge AA). 3 direction changes — the reference itself measured 3 |
+| 2 Regions + curve | 0 colour on untouched type; off-frame ⇒ directional; add/delete/undo | **0** coloured px on untouched third vs 9,058 under region. Off-frame quarters 0/0/319/2249 monotonic. Bare click 0→0, drag 0→1, delete/undo/redo round-trips |
+| 3 Spray deposition | build-up to an asymptote; faint single pass; footprint ≈ brush | mask alpha 3→6→9→18→36 over 12 passes (monotonic, first pass 3/255). Canvas chroma 32.6→40.7→43.0 (asymptotic). Footprint 134×129 px vs 147 px brush |
+| 4 Melt as shape op | ordered rim under heavy melt; zero-influence identical | **0** changed px on zero-influence type. t profile melt-off 0.90→0.75→0.60→0.46→0.31→0.15 vs melt-on identical spacing to 0.12; inversions 1 in both (the medial axis — correct) |
+| 5 Image mode | B&W base + localized warm rim | saturated px outside region 4,928→**0**, inside 5,775, base desaturated |
+| 6 Grain + bloom | both bit-identical at 0 | grain on 4,350,516 differing bytes / off **0**; bloom on 2,422,126 / off **0** |
+| 7 Exports | PNG 1–4×, preview restored | 1400×1050, 2800×2100, 5600×4200 exact; preview restored each time; no allocation failure at 4× |
+
+### Bugs found and fixed during implementation
+
+1. **`RG32F` is not writable on this driver** despite `checkFramebufferStatus` reporting COMPLETE.
+   Measured directly: `R32F` accepted writes, `RG32F` stayed zero, so every pixel's nearest seed was
+   the origin and the field became "distance to (0,0)". Seeds now use `RGBA32F`.
+2. **Float targets sampled `LINEAR`.** `R32F`/`RG32F` are not filterable without
+   `OES_texture_float_linear`; sampling them linear returns garbage. `makeTarget` now picks
+   `NEAREST` for any `FLOAT` target.
+3. **A new Engine never received a silhouette.** HMR (and StrictMode's double mount) constructs a
+   fresh Engine whose source texture has never been uploaded; WebGL samples an incomplete texture as
+   `(0,0,0,1)` — alpha 1 — so the entire frame read as "inside" and rendered solid core colour. The
+   raster-signature cache is now invalidated whenever an Engine is created.
+4. **Spray spawned a region per stroke.** `onSpray` resolved its target from `selected`, which has
+   not flushed between two quick strokes. A brush session now owns its target in a ref and does not
+   re-validate it against `regionsRef` (the region it just created is not in state yet).
+5. **Bloom pass wrote nothing.** Pass 0 rendered into `bloomTmp` while that same texture was bound
+   to a sampler the shader declares — a feedback loop, undefined in WebGL. `uBlur` now points at the
+   scene texture during pass 0.
+6. **Image mode buried the photo.** The silhouette was composited as a solid core-colour fill, which
+   is right for text (the letterform *is* the artwork) and wrong for photographs (the mask only says
+   *where*). Image mode now draws the rim only, fading toward the interior so the subject reads
+   through.
+
+### Deviations from the plan
+
+- `renderImageLayers` gained a `desaturate` argument (Phase 5 needs the base treatment slider the
+  plan specifies in §6.5; the existing signature had no way to express it).
+- The engine no longer supersamples. The previous compositor rendered at up to 2× and downscaled;
+  the SDF engine renders at the requested resolution, so `renderWidth`/`renderHeight` equal the
+  canvas size.
+
+### Still deferred (unchanged from §6)
+
+Per-region curves, warp mesh, smear, noise warp, unbound canvas paint, any opacity/blend dilution
+control, and SVG contour-band export.

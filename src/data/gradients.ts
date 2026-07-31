@@ -35,33 +35,37 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 /**
- * The base artwork is deliberately not part of this LUT. The aura fades in
- * inside the contour, crosses a dark optical seam at the edge, then moves
- * through the warm colours before fading into the canvas.
+ * Measured from the references (REBUILD.md §2.1–2.2). The ramp is indexed by
+ * signed distance to the contour, so t=0 is deep inside the shape and t=1 is
+ * clear of it. The near-black fill is NOT a separate layer — it is LUT(0),
+ * which is why a cross-section through a stroke reads as a palindrome.
+ *
+ * The warm stops are compressed into the outer ~15%; that asymmetry is the
+ * falloff character and must not be "evened out".
  */
-const INNER_PEAK = 0.34;
-const EDGE = 0.50;
-const OUTER_FIRST = 0.62;
-const OUTER_LAST = 0.86;
+export const CORE_MIX = 0.18; // colours[0] * this = the near-black fill
+const FIRST_STOP = 0.52; // where colours[0] reaches full strength
+const LAST_STOP = 0.92; // where the outermost colour sits
 const LUT_SIZE = 512;
 
 export function buildLutData(colors: string[]): Uint8Array {
   const rgb = colors.map(hexToRgb);
-  const seam: [number, number, number] = [5, 8, 14];
-  // Transparent inside -> cool inner bloom -> dark contour -> warm fringe -> clear.
-  const stops: { t: number; c: [number, number, number]; a: number }[] = [
-    { t: 0, c: rgb[0], a: 0 },
-    { t: INNER_PEAK, c: rgb[0], a: 0.96 },
-    { t: EDGE, c: seam, a: 0.92 },
+  const core: [number, number, number] = [
+    rgb[0][0] * CORE_MIX,
+    rgb[0][1] * CORE_MIX,
+    rgb[0][2] * CORE_MIX,
   ];
-  const outer = rgb.length > 1 ? rgb.slice(1) : rgb;
-  for (let i = 0; i < outer.length; i++) {
-    const t = outer.length === 1
-      ? OUTER_FIRST
-      : OUTER_FIRST + (OUTER_LAST - OUTER_FIRST) * (i / (outer.length - 1));
-    stops.push({ t, c: outer[i], a: 1 });
+
+  const stops: { t: number; c: [number, number, number]; a: number }[] = [
+    { t: 0, c: core, a: 1 },
+  ];
+  const n = rgb.length;
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? FIRST_STOP : FIRST_STOP + (LAST_STOP - FIRST_STOP) * (i / (n - 1));
+    stops.push({ t, c: rgb[i], a: 1 });
   }
-  stops.push({ t: 1, c: outer[outer.length - 1], a: 0 });
+  // Fade out holding the final colour so linear interpolation cannot fringe.
+  stops.push({ t: 1, c: rgb[n - 1], a: 0 });
 
   const out = new Uint8Array(LUT_SIZE * 4);
   let si = 0;
@@ -80,7 +84,9 @@ export function buildLutData(colors: string[]): Uint8Array {
   return out;
 }
 
-/** CSS preview, shown outermost -> innermost like the rendered aura. */
+/** CSS preview of a ramp, outermost colour first (how it reads on canvas). */
 export function rampCss(colors: string[]): string {
-  return `linear-gradient(90deg, transparent, ${[...colors].reverse().join(', ')}, transparent)`;
+  const rgb = hexToRgb(colors[0]);
+  const core = `rgb(${rgb.map((v) => Math.round(v * CORE_MIX)).join(',')})`;
+  return `linear-gradient(90deg, ${[...colors].reverse().join(', ')}, ${core})`;
 }
