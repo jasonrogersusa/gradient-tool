@@ -42,7 +42,11 @@ function toBase64(bytes: Uint8Array): string {
 export function loadFont(): Promise<void> {
   if (!fontReady) {
     fontReady = (async () => {
-      const res = await fetch('/fonts/GSF-display.woff2');
+      // Must go through BASE_URL: a hardcoded '/fonts/...' resolves against the
+      // domain root, which 404s wherever the app is served from a subpath (e.g.
+      // GitHub Pages at /<repo>/). Vite rewrites asset URLs in HTML and CSS but
+      // cannot see a path built inside a fetch() call.
+      const res = await fetch(`${import.meta.env.BASE_URL}fonts/GSF-display.woff2`);
       if (!res.ok) throw new Error(`font fetch failed: ${res.status}`);
       const bytes = new Uint8Array(await res.arrayBuffer());
       fontDataUri = `data:font/woff2;base64,${toBase64(bytes)}`;
