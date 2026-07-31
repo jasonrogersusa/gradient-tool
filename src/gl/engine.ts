@@ -178,7 +178,10 @@ void main() {
         float inset = 1.5 / (${MASK_TILE}.0 * float(MAX_REGIONS));
         float sx = clamp((float(i) + uv.x) * tw,
                          float(i) * tw + inset, (float(i) + 1.0) * tw - inset);
-        e = texture(uMask, vec2(sx, uv.y)).r;
+        // ALPHA, not red: the mask is white paint whose density lives in the
+        // alpha channel. Canvas uploads arrive un-premultiplied, so .r is 255
+        // wherever any paint exists at all — reading it makes the brush binary.
+        e = texture(uMask, vec2(sx, uv.y)).a;
       } else {
         vec2 d = (uv - a.xy) * vec2(aspect, 1.0);
         float s = sin(b.y), c = cos(b.y);
@@ -245,7 +248,10 @@ void main() {
         float inset = 1.5 / (${MASK_TILE}.0 * float(MAX_REGIONS));
         float sx = clamp((float(i) + uv.x) * tw,
                          float(i) * tw + inset, (float(i) + 1.0) * tw - inset);
-        e = texture(uMask, vec2(sx, uv.y)).r;
+        // ALPHA, not red: the mask is white paint whose density lives in the
+        // alpha channel. Canvas uploads arrive un-premultiplied, so .r is 255
+        // wherever any paint exists at all — reading it makes the brush binary.
+        e = texture(uMask, vec2(sx, uv.y)).a;
       } else {
         vec2 d = (uv - a.xy) * vec2(aspect, 1.0);
         float s = sin(b.y), c = cos(b.y);
@@ -256,7 +262,12 @@ void main() {
         e = clamp(-sdRoundBox(q, a.zw, b.x * lim) / lim, 0.0, 1.0);
       }
 
-      float w = texture(uCurve, vec2(e, 0.5)).r;
+      // The shared curve shapes a DRAWN region's spatial falloff. A sprayed
+      // mask is already a falloff, so pushing it through the curve as well
+      // turns the brush into a switch (the default S maps 0.32 -> 0.06 but
+      // 0.68 -> 0.90). Sprayed density is used directly, with a mild gamma
+      // that gives the low end more travel.
+      float w = isSpray ? pow(e, 0.72) : texture(uCurve, vec2(e, 0.5)).r;
       infl = max(infl, w);
       if (isSpray) spray = max(spray, w);
     }
@@ -281,19 +292,15 @@ void main() {
     // effect goes, so the silhouette is never painted as a solid fill — that
     // would bury the photo under core colour. Only the rim is drawn, fading
     // out toward the interior so the subject reads through.
-    float amt = spray > 0.001 ? spray : smoothstep(0.0, 0.06, infl);
-    float tShown = spray > 0.001 ? mix(1.0, t, spray) : t;
-    c = texture(uLut, vec2(tShown, 0.5));
-    c.a *= amt * smoothstep(0.0, 0.35, tShown);
-  } else if (spray > 0.001) {
-    // Airbrush deposition: a faint pass shows only the outer warm haze and
-    // builds toward the full band, deepening as density accumulates.
-    float tSpray = mix(1.0, t, spray);
-    vec4 col = texture(uLut, vec2(tSpray, 0.5));
-    col.a *= spray;
-    c = mix(solid, col, spray);
+    c = texture(uLut, vec2(t, 0.5));
+    c.a *= smoothstep(0.0, 0.02, infl) * smoothstep(0.0, 0.35, t);
   } else {
-    c = mix(solid, texture(uLut, vec2(t, 0.5)), smoothstep(0.0, 0.06, infl));
+    // ONE colour path for drawn and sprayed alike. Lightness is expressed as
+    // a NARROWER band (band = bandMax * infl above), never as colour faded
+    // toward the core — lerping a saturated hue toward near-black is what
+    // produced muddy grey. Measured references: full saturation over small
+    // coverage (REBUILD.md §2.3).
+    c = mix(solid, texture(uLut, vec2(t, 0.5)), smoothstep(0.0, 0.02, infl));
   }
 
   // Composite source-over in straight alpha.

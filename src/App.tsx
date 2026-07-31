@@ -83,7 +83,7 @@ export default function App() {
   const [selected, setSelected] = useState<number | null>(null);
   const [brushOn, setBrushOn] = useState(false);
   const [brush, setBrush] = useState(0.07);
-  const [flow, setFlow] = useState(0.35);
+  const [flow, setFlow] = useState(0.5);
   const [brushSoftness, setBrushSoftness] = useState(0.6);
 
   const masks = useRef(new Map<number, HTMLCanvasElement>());
@@ -628,9 +628,16 @@ export default function App() {
                 <label>Flow <em>{Math.round(flow * 100)}</em></label>
                 <input type="range" min={0.05} max={1} step={0.01} value={flow}
                   onChange={(e) => setFlow(Number(e.target.value))} />
-                <label>Softness <em>{Math.round(brushSoftness * 100)}</em></label>
+                <label>
+                  Edge <em>{brushSoftness < 0.25 ? 'pencil' : brushSoftness > 0.7 ? 'airbrush' : 'marker'}</em>
+                </label>
                 <input type="range" min={0} max={1} step={0.01} value={brushSoftness}
                   onChange={(e) => setBrushSoftness(Number(e.target.value))} />
+                <p className="hint">
+                  Paint density sets how wide the band grows, so a light pass is a
+                  thin fully-saturated rim rather than a faded one. Edge runs from a
+                  hard pencil to a soft airbrush; Flow is how fast density builds.
+                </p>
               </>
             )}
           </section>

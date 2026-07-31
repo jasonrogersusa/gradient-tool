@@ -16,7 +16,7 @@ export type Bounds = { x: number; y: number; hx: number; hy: number };
  * partly distinct is what gives the influence — and so the gradient sitting on
  * it — an aerosol speckle.
  */
-const BLUR_FRAC = 0.006;
+const BLUR_FRAC = 0.014;
 
 export function newMask(): HTMLCanvasElement {
   const c = document.createElement('canvas');
