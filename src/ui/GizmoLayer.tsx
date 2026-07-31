@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import type { Curve } from '../data/curve';
 
 export type MeshPoint = { x: number; y: number };
 
@@ -14,7 +13,6 @@ export type Region = {
   hx: number; hy: number;
   round: number;
   rot: number; // radians, screen space (y down)
-  curve: Curve;
   /** MESH_N^2 offsets in this region's own local frame, height units. */
   mesh: MeshPoint[];
   /** Sprayed regions take their influence from a mask; the box is only the

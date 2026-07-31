@@ -388,6 +388,19 @@ control, and SVG contour-band export.
   and only accumulates from regions, so the gradient is strictly opt-in. This supersedes the
   §5 interaction note that deleting the last region leaves the effect applied evenly.
 
+- **Image mode was removed**, on the owner's call that it was not working well. Gone: the Source
+  Text/Image toggle, the Image mask panel, `src/image/render.ts`, and the engine's `uBase` /
+  `uHasBase` path with its separate rim-only colour branch. §2's image measurements and §8's
+  "Phase 5 Image mode" row are kept as a record of what was built and measured, but they no
+  longer describe shipping behaviour. The draw shader now has a single colour path.
+
+- **The editable falloff curve was removed** from the UI, also on the owner's call ("not really
+  doing anything"). This is accurate: a drawn region's rounded-box edge is already a smooth
+  falloff, and band width (Intensity) is what actually reads. `DEFAULT_CURVE` is now baked into
+  a module-level LUT in `App.tsx`, so the shader path and the rendering are unchanged — only the
+  control is gone. `Region.curve` went with it, which also retires the deferred per-region-curve
+  hook listed in §7.
+
 - **Lightness** (`uLight`, Effect panel). A lighter application, asked for as "less heavy…
   in terms of transparency". §2.3 says light is *coverage, not opacity*, so this is mostly
   coverage: the ramp reaches its core sooner inside the contour (less of the letter filled)

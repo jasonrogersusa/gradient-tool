@@ -1,12 +1,12 @@
 # Gradient Tool
 
-A browser tool for applying heat-map style chromatic gradients to type and images —
-the kind where colour blooms outward from a letterform in banded contours, like a
-thermal or topographic map.
+A browser tool for applying heat-map style chromatic gradients to type — the kind
+where colour blooms outward from a letterform in banded contours, like a thermal
+or topographic map.
 
 The gradient is **opt-in and local**: it appears only where you draw a region or
-spray a brush, so you can apply it to one word, one letter, or one corner of an
-image rather than uniformly across the artwork.
+spray a brush, so you can apply it to one word or one letter rather than
+uniformly across the artwork.
 
 ![Type with a chromatic contour gradient applied to one word](docs/screenshot.webp)
 
@@ -34,10 +34,12 @@ core is `LUT(0)`, and the colour arcs outward symmetrically on both sides of the
 |---|---|
 | **Source** | Text content, variable-font weight/width, `Round`, `Tracking`, `Leading`. Rendered via SVG so `font-variation-settings` is actually reachable. |
 | **Gradient** | Nine colour ramps — `Speed`, `96%`, `Red-Yellow`, `Yellow-Green`, `Green-Blue`, `Blue-Purple`, `Red-Pink`, `Red-Purple`, `Pink-Purple`. |
-| **Effect** | `Intensity` (band width), `Lightness`, `Melt`, `Grain`, `Bloom`. |
 | **Regions** | Draw shape regions or spray with the brush (`Size`, `Flow`, `Edge`). Up to 6 regions, combined with `max()`. Includes *clear canvas*. |
-| **Image mask** | Use a photo as the source instead of text, keyed by alpha or luminance. |
+| **Effect** | `Intensity` (band width), `Lightness`, `Melt`, `Grain`, `Bloom`. |
 | **Output** | Frame size, background, export. |
+
+Regions come before Effect because nothing in Effect does anything until a region
+exists — the gradient is opt-in.
 
 Two controls are worth explaining:
 
@@ -83,8 +85,7 @@ src/data/gradients.ts colour ramps and LUT construction
 src/data/spray.ts     brush deposition and the mask atlas
 src/data/curve.ts     monotone-cubic falloff
 src/text/render.ts    SVG variable-font text rasterisation
-src/image/render.ts   photo base + mask extraction
-src/ui/               panels, gizmos, curve editor
+src/ui/               panels, gizmos
 tests/                render math
 ```
 

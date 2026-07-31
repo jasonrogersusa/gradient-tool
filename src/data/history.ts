@@ -31,11 +31,10 @@ export function snapshot(
   const copied = new Map<number, HTMLCanvasElement>();
   masks.forEach((m, id) => copied.set(id, copyCanvas(m)));
   return {
-    // Deep enough: curve points and mesh offsets are replaced wholesale by the
-    // editors, but cloning them keeps a restored snapshot independent.
+    // Deep enough: mesh offsets are replaced wholesale by the editor, but
+    // cloning them keeps a restored snapshot independent.
     regions: regions.map((r) => ({
       ...r,
-      curve: { points: r.curve.points.map((p) => ({ ...p })) },
       mesh: r.mesh.map((p) => ({ ...p })),
     })),
     masks: copied,

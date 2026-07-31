@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Engine, MAX_REGIONS, MESH_N } from './gl/engine';
 import { RAMPS, buildLutData, rampCss } from './data/gradients';
-import { buildCurveLut, DEFAULT_CURVE, type Curve } from './data/curve';
+import { buildCurveLut, DEFAULT_CURVE } from './data/curve';
 import { loadFont, renderText, typeKey, type TextParams } from './text/render';
-import { loadImageFile, renderImageLayers, type MaskMode } from './image/render';
 import {
   buildAtlas, extentToBounds, growExtent, newMask, spraySegment, type Extent,
 } from './data/spray';
 import { History, snapshot, type Snapshot } from './data/history';
 import { GizmoLayer, type MeshPoint, type Region } from './ui/GizmoLayer';
-import { CurveEditor } from './ui/CurveEditor';
 import { XYPad } from './ui/XYPad';
 import { Panel } from './ui/Panel';
 
@@ -17,6 +15,14 @@ const PREVIEW_LONG_EDGE = 1400;
 /** Band must stay narrower than a stroke half-width or the ramp fills the
  *  letter instead of rimming it (REBUILD.md §2.3). */
 const MAX_BAND = 0.075;
+
+/**
+ * The falloff that shapes a drawn region's influence. This was an editable
+ * curve; the control was removed because reshaping it barely moved the result
+ * — a drawn region's edge is already soft, and the band width (Intensity) is
+ * what actually reads. Baked here so the rendering is unchanged.
+ */
+const CURVE_LUT = buildCurveLut(DEFAULT_CURVE);
 
 const flatMesh = (): MeshPoint[] =>
   Array.from({ length: MESH_N * MESH_N }, () => ({ x: 0, y: 0 }));
@@ -50,7 +56,6 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [mode, setMode] = useState<'text' | 'image'>('text');
   const [text, setText] = useState('AI AT THE\nSPEED\nOF SPORT.');
   const [weight, setWeight] = useState(1000);
   const [width, setWidth] = useState(58);
@@ -59,16 +64,6 @@ export default function App() {
   const [tracking, setTracking] = useState(-0.02);
   const [lineHeight, setLineHeight] = useState(0.86);
   const [align, setAlign] = useState<'left' | 'center' | 'right'>('left');
-
-  const [image, setImage] = useState<HTMLImageElement | null>(null);
-  const [imageName, setImageName] = useState('');
-  const [maskImage, setMaskImage] = useState<HTMLImageElement | null>(null);
-  const [maskName, setMaskName] = useState('');
-  const [maskMode, setMaskMode] = useState<MaskMode>('luminance');
-  const [maskThreshold, setMaskThreshold] = useState(0.52);
-  const [maskSoftness, setMaskSoftness] = useState(0.12);
-  const [imageVersion, setImageVersion] = useState(0);
-  const [desaturate, setDesaturate] = useState(0.85);
 
   const [rampId, setRampId] = useState('ref-speed');
   const [bandFrac, setBandFrac] = useState(0.018);
@@ -79,7 +74,6 @@ export default function App() {
   const [aspect, setAspect] = useState('4x3');
   const [backgroundId, setBackgroundId] = useState('ref');
 
-  const [curve, setCurve] = useState<Curve>(DEFAULT_CURVE);
   const [regions, setRegions] = useState<Region[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [brushOn, setBrushOn] = useState(false);
@@ -104,13 +98,12 @@ export default function App() {
   );
   const ramp = useMemo(() => RAMPS.find((r) => r.id === rampId) ?? RAMPS[0], [rampId]);
   const lut = useMemo(() => buildLutData(ramp.colors), [ramp]);
-  const curveLut = useMemo(() => buildCurveLut(curve), [curve]);
 
   // ---- undo / redo -------------------------------------------------------
   const history = useRef(new History());
   const undoParams = {
     text, weight, width, slant, round, tracking, lineHeight, align,
-    rampId, bandFrac, melt, grain, bloom, light, aspect, backgroundId, desaturate, curve,
+    rampId, bandFrac, melt, grain, bloom, light, aspect, backgroundId,
   };
   const paramsRef = useRef(undoParams);
   paramsRef.current = undoParams;
@@ -137,8 +130,7 @@ export default function App() {
     setAlign(p.align); setRampId(p.rampId); setBandFrac(p.bandFrac);
     setMelt(p.melt); setGrain(p.grain); setBloom(p.bloom); setLight(p.light);
     setAspect(p.aspect);
-    setBackgroundId(p.backgroundId); setDesaturate(p.desaturate);
-    setCurve(p.curve);
+    setBackgroundId(p.backgroundId);
     rasterSignature.current = '';
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -229,25 +221,10 @@ export default function App() {
     const { w, h } = sizeFor(longEdge);
     engine.resize(w, h);
 
-    const signature = mode === 'text'
-      ? `text|${typeKey(textParams)}|${w}x${h}`
-      : `image|${imageVersion}|${maskMode}|${maskThreshold}|${maskSoftness}|${desaturate}|${w}x${h}`;
+    const signature = `text|${typeKey(textParams)}|${w}x${h}`;
 
     if (signature !== rasterSignature.current) {
-      let source: HTMLCanvasElement;
-      if (mode === 'image' && image) {
-        const layers = renderImageLayers(
-          image, maskImage, maskMode, maskThreshold, maskSoftness, w, h, desaturate,
-        );
-        source = layers.mask;
-        engine.setBase(layers.base);
-      } else if (mode === 'image') {
-        source = document.createElement('canvas');
-        source.width = w;
-        source.height = h;
-      } else {
-        source = await renderText(textParams, w, h);
-      }
+      const source = await renderText(textParams, w, h);
       // A newer draw already landed while we were rasterising; drop this one
       // rather than clobbering it with a stale silhouette.
       if (sequence !== drawSequence.current) return;
@@ -256,7 +233,7 @@ export default function App() {
     }
 
     engine.setLut(lut);
-    engine.setCurve(curveLut);
+    engine.setCurve(CURVE_LUT);
     engine.setMask(maskAtlas);
     engine.render({
       bandMax: bandFrac * h,
@@ -268,11 +245,9 @@ export default function App() {
       regionsB: packedRegions.b,
       regionCount: Math.min(regions.length, MAX_REGIONS),
       background: background.rgba,
-      hasBase: mode === 'image' && image !== null,
     });
   }, [
-    sizeFor, mode, textParams, imageVersion, maskMode, maskThreshold,
-    maskSoftness, desaturate, image, maskImage, lut, curveLut, maskAtlas,
+    sizeFor, textParams, lut, maskAtlas,
     bandFrac, melt, grain, bloom, light, packedRegions, regions.length, background,
   ]);
 
@@ -289,12 +264,12 @@ export default function App() {
   }, []);
 
   const addRegion = useCallback((
-    r: Omit<Region, 'id' | 'curve' | 'mesh' | 'spray' | 'mx' | 'my' | 'fitted'>,
+    r: Omit<Region, 'id' | 'mesh' | 'spray' | 'mx' | 'my' | 'fitted'>,
   ) => {
     const id = nextRegionId++;
     setRegions((rs) => [
       ...rs,
-      { ...r, id, curve: DEFAULT_CURVE, mesh: flatMesh(), spray: false, mx: 0, my: 0, fitted: true },
+      { ...r, id, mesh: flatMesh(), spray: false, mx: 0, my: 0, fitted: true },
     ]);
     setSelected(id);
     return id;
@@ -341,7 +316,7 @@ export default function App() {
         const id = nextRegionId++;
         created = {
           id, x, y, hx: 0.1, hy: 0.1, round: 0, rot: 0,
-          curve: DEFAULT_CURVE, mesh: flatMesh(), spray: true,
+          mesh: flatMesh(), spray: true,
           mx: 0, my: 0, fitted: true,
         };
         sprayTarget.current = id;
@@ -385,36 +360,6 @@ export default function App() {
   }, [selected, brush, ratio, flow, brushSoftness]);
 
   const lastSpray = useRef<{ x: number; y: number } | null>(null);
-
-  const chooseImage = useCallback(async (file: File | undefined) => {
-    if (!file) return;
-    try {
-      const loaded = await loadImageFile(file);
-      setImage(loaded);
-      setImageName(file.name);
-      setImageVersion((v) => v + 1);
-      setMode('image');
-      rasterSignature.current = '';
-      setError(null);
-    } catch (cause) {
-      setError(String((cause as Error).message ?? cause));
-    }
-  }, []);
-
-  const chooseMask = useCallback(async (file: File | undefined) => {
-    if (!file) return;
-    try {
-      const loaded = await loadImageFile(file);
-      setMaskImage(loaded);
-      setMaskName(file.name);
-      setMaskMode('manual');
-      setImageVersion((v) => v + 1);
-      rasterSignature.current = '';
-      setError(null);
-    } catch (cause) {
-      setError(String((cause as Error).message ?? cause));
-    }
-  }, []);
 
   const exportPng = useCallback(async (scale: number) => {
     const canvas = canvasRef.current;
@@ -474,19 +419,7 @@ export default function App() {
       <aside className="rail">
         <h1>Gradient Tool <span>v3</span></h1>
 
-        <Panel title="Source" badge={mode === 'text' ? 'type' : imageName || 'image'}>
-          <section>
-            <div className="segmented">
-              <button data-on={mode === 'text'} onClick={() => { setMode('text'); rasterSignature.current = ''; }}>
-                Text
-              </button>
-              <button data-on={mode === 'image'} onClick={() => { setMode('image'); rasterSignature.current = ''; }}>
-                Image
-              </button>
-            </div>
-          </section>
-          {mode === 'text' ? (
-            <>
+        <Panel title="Source" badge="type">
               <section>
                 <label>Text</label>
                 <textarea
@@ -536,26 +469,6 @@ export default function App() {
                     onChange={(e) => { beginEdit('leading'); setLineHeight(Number(e.target.value)); }} />
                 </div>
               </section>
-            </>
-          ) : (
-            <>
-              <section>
-                <label className="file-button">
-                  {image ? 'Replace image' : 'Choose image'}
-                  <input type="file" accept="image/*" onChange={(e) => void chooseImage(e.target.files?.[0])} />
-                </label>
-                {!image && <p className="hint">Upload a photograph; the subject is found by luminance.</p>}
-              </section>
-              {image && (
-                <section>
-                  <label>Desaturate base <em>{Math.round(desaturate * 100)}</em></label>
-                  <input type="range" min={0} max={1} step={0.01} value={desaturate}
-                    onChange={(e) => { setDesaturate(Number(e.target.value)); rasterSignature.current = ''; }} />
-                  <p className="hint">A full-colour photo swallows the glow; the references are near-monochrome.</p>
-                </section>
-              )}
-            </>
-          )}
         </Panel>
 
         <Panel title="Gradient" badge={ramp.name}>
@@ -572,31 +485,6 @@ export default function App() {
                 />
               ))}
             </div>
-          </section>
-        </Panel>
-
-        <Panel title="Effect" badge={Math.round((bandFrac / MAX_BAND) * 100)}>
-          <section>
-            <label>Intensity <em>{Math.round((bandFrac / MAX_BAND) * 100)}</em></label>
-            <input type="range" min={0} max={MAX_BAND} step={0.0005} value={bandFrac}
-              onChange={(e) => { beginEdit('intensity'); setBandFrac(Number(e.target.value)); }} />
-            <label>Lightness <em>{Math.round(light * 100)}</em></label>
-            <input type="range" min={0} max={1} step={0.01} value={light}
-              onChange={(e) => { beginEdit('light'); setLight(Number(e.target.value)); }} />
-            <p className="hint">
-              A lighter touch shrinks how much area the colour covers &mdash; the hues
-              stay fully saturated rather than washing out to grey.
-            </p>
-            <label>Melt <em>{Math.round(melt * 100)}</em></label>
-            <input type="range" min={0} max={1} step={0.01} value={melt}
-              onChange={(e) => { beginEdit('melt'); setMelt(Number(e.target.value)); }} />
-            <label>Grain <em>{Math.round(grain * 100)}</em></label>
-            <input type="range" min={0} max={0.6} step={0.005} value={grain}
-              onChange={(e) => { beginEdit('grain'); setGrain(Number(e.target.value)); }} />
-            <label>Bloom <em>{Math.round(bloom * 100)}</em></label>
-            <input type="range" min={0} max={1} step={0.01} value={bloom}
-              onChange={(e) => { beginEdit('bloom'); setBloom(Number(e.target.value)); }} />
-            <p className="hint">Bloom glows the coloured band only; the artwork stays crisp.</p>
           </section>
         </Panel>
 
@@ -674,15 +562,35 @@ export default function App() {
             )}
           </section>
 
-          <section>
-            <label>Falloff <em>shared</em></label>
-            <CurveEditor curve={curve} onChange={(c) => { beginEdit('curve'); setCurve(c); }} />
-          </section>
-
           <p className="hint">
             Drag on empty frame to draw a region; handles set size, corner radius and
             rotation. Park one outside the frame for a directional ramp. &#8984;Z undoes.
           </p>
+        </Panel>
+
+        <Panel title="Effect" badge={Math.round((bandFrac / MAX_BAND) * 100)}>
+          <section>
+            <label>Intensity <em>{Math.round((bandFrac / MAX_BAND) * 100)}</em></label>
+            <input type="range" min={0} max={MAX_BAND} step={0.0005} value={bandFrac}
+              onChange={(e) => { beginEdit('intensity'); setBandFrac(Number(e.target.value)); }} />
+            <label>Lightness <em>{Math.round(light * 100)}</em></label>
+            <input type="range" min={0} max={1} step={0.01} value={light}
+              onChange={(e) => { beginEdit('light'); setLight(Number(e.target.value)); }} />
+            <p className="hint">
+              A lighter touch shrinks how much area the colour covers &mdash; the hues
+              stay fully saturated rather than washing out to grey.
+            </p>
+            <label>Melt <em>{Math.round(melt * 100)}</em></label>
+            <input type="range" min={0} max={1} step={0.01} value={melt}
+              onChange={(e) => { beginEdit('melt'); setMelt(Number(e.target.value)); }} />
+            <label>Grain <em>{Math.round(grain * 100)}</em></label>
+            <input type="range" min={0} max={0.6} step={0.005} value={grain}
+              onChange={(e) => { beginEdit('grain'); setGrain(Number(e.target.value)); }} />
+            <label>Bloom <em>{Math.round(bloom * 100)}</em></label>
+            <input type="range" min={0} max={1} step={0.01} value={bloom}
+              onChange={(e) => { beginEdit('bloom'); setBloom(Number(e.target.value)); }} />
+            <p className="hint">Bloom glows the coloured band only; the artwork stays crisp.</p>
+          </section>
         </Panel>
 
         <Panel title="Output">
@@ -713,36 +621,6 @@ export default function App() {
           </section>
         </Panel>
 
-        {mode === 'image' && image && (
-          <Panel title="Image mask" badge={maskMode} defaultOpen={false}>
-            <section>
-              <div className="segmented">
-                {(['alpha', 'luminance', 'manual'] as MaskMode[]).map((item) => (
-                  <button key={item} data-on={maskMode === item}
-                    onClick={() => { setMaskMode(item); rasterSignature.current = ''; }}>
-                    {item[0].toUpperCase() + item.slice(1)}
-                  </button>
-                ))}
-              </div>
-              {maskMode === 'manual' && (
-                <label className="file-button">
-                  {maskImage ? `Mask: ${maskName}` : 'Choose grayscale mask'}
-                  <input type="file" accept="image/*" onChange={(e) => void chooseMask(e.target.files?.[0])} />
-                </label>
-              )}
-              {maskMode !== 'alpha' && (
-                <>
-                  <label>Threshold <em>{maskThreshold.toFixed(2)}</em></label>
-                  <input type="range" min={0} max={1} step={0.01} value={maskThreshold}
-                    onChange={(e) => { setMaskThreshold(Number(e.target.value)); rasterSignature.current = ''; }} />
-                  <label>Mask softness <em>{maskSoftness.toFixed(2)}</em></label>
-                  <input type="range" min={0.01} max={0.4} step={0.01} value={maskSoftness}
-                    onChange={(e) => { setMaskSoftness(Number(e.target.value)); rasterSignature.current = ''; }} />
-                </>
-              )}
-            </section>
-          </Panel>
-        )}
       </aside>
     </div>
   );

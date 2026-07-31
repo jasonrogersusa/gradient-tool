@@ -212,12 +212,10 @@ uniform sampler2D uSd;
 uniform sampler2D uLut;
 uniform sampler2D uCurve;
 uniform sampler2D uMask;
-uniform sampler2D uBase;             // image-mode base artwork
 uniform vec2 uRes;
 uniform float uBandMax;              // ramp half-width at full influence, px
 uniform float uGrain;
 uniform float uLight;                // 0 = full weight, 1 = lightest touch
-uniform float uHasBase;
 uniform vec4 uRegionA[MAX_REGIONS];  // xy centre (uv), zw half-extents
 uniform vec4 uRegionB[MAX_REGIONS];  // x corner-radius frac, y rotation, z spray
 uniform int uRegionCount;
@@ -316,35 +314,17 @@ void main() {
     alphaScale *= 1.0 - 0.62 * uLight * smoothstep(0.5, 1.0, t);
   }
 
-  vec4 c;
-  if (uHasBase > 0.5) {
-    // Image mode: the photograph is the artwork. The mask only says WHERE the
-    // effect goes, so the silhouette is never painted as a solid fill — that
-    // would bury the photo under core colour. Only the rim is drawn, fading
-    // out toward the interior so the subject reads through.
-    c = texture(uLut, vec2(t, 0.5));
-    c.a *= smoothstep(0.0, 0.02, infl) * smoothstep(0.0, 0.35, t) * alphaScale;
-  } else {
-    // ONE colour path for drawn and sprayed alike. Lightness is expressed as
-    // a NARROWER band (band = bandMax * infl above), never as colour faded
-    // toward the core — lerping a saturated hue toward near-black is what
-    // produced muddy grey. Measured references: full saturation over small
-    // coverage (REBUILD.md §2.3).
-    vec4 ramp = texture(uLut, vec2(t, 0.5));
-    ramp.a *= alphaScale;
-    c = mix(solid, ramp, smoothstep(0.0, 0.02, infl));
-  }
+  // ONE colour path for drawn and sprayed alike. Lightness is expressed as
+  // a NARROWER band (band = bandMax * infl above), never as colour faded
+  // toward the core — lerping a saturated hue toward near-black is what
+  // produced muddy grey. Measured references: full saturation over small
+  // coverage (REBUILD.md §2.3).
+  vec4 ramp = texture(uLut, vec2(t, 0.5));
+  ramp.a *= alphaScale;
+  vec4 c = mix(solid, ramp, smoothstep(0.0, 0.02, infl));
 
   // Composite source-over in straight alpha.
   vec4 under = uBg;
-  if (uHasBase > 0.5) {
-    vec4 baseTex = texture(uBase, uv);
-    float ua = baseTex.a + uBg.a * (1.0 - baseTex.a);
-    vec3 urgb = ua > 0.0
-      ? (baseTex.rgb * baseTex.a + uBg.rgb * uBg.a * (1.0 - baseTex.a)) / ua
-      : vec3(0.0);
-    under = vec4(urgb, ua);
-  }
 
   float oa = c.a + under.a * (1.0 - c.a);
   vec3 rgb = oa > 0.0
@@ -448,7 +428,6 @@ export type DrawParams = {
   regionsB: Float32Array;
   regionCount: number;
   background: [number, number, number, number];
-  hasBase: boolean;
 };
 
 /** Influence is low-frequency; a small target is plenty and keeps melt cheap. */
@@ -466,7 +445,6 @@ export class Engine {
   private vao: WebGLVertexArrayObject;
 
   private srcTex: WebGLTexture;
-  private baseTex: WebGLTexture;
   private lutTex: WebGLTexture;
   private curveTex: WebGLTexture;
   private maskTex: WebGLTexture;
@@ -509,7 +487,6 @@ export class Engine {
     this.vao = gl.createVertexArray()!;
 
     this.srcTex = this.makeSampledTexture(gl.NEAREST);
-    this.baseTex = this.makeSampledTexture(gl.LINEAR);
     this.lutTex = this.makeSampledTexture(gl.LINEAR);
     this.curveTex = this.makeSampledTexture(gl.LINEAR);
     this.maskTex = this.makeSampledTexture(gl.LINEAR);
@@ -612,10 +589,6 @@ export class Engine {
     this.fieldDirty = true;
   }
 
-  /** Image-mode base artwork, composited under the effect. */
-  setBase(src: TexImageSource) {
-    this.uploadImage(this.baseTex, src);
-  }
 
   private setRamp(tex: WebGLTexture, data: Uint8Array, rows: number) {
     const gl = this.gl;
@@ -753,14 +726,12 @@ export class Engine {
     gl.uniform1f(gl.getUniformLocation(this.progDraw, 'uBandMax'), params.bandMax);
     gl.uniform1f(gl.getUniformLocation(this.progDraw, 'uGrain'), params.grain);
     gl.uniform1f(gl.getUniformLocation(this.progDraw, 'uLight'), params.light);
-    gl.uniform1f(gl.getUniformLocation(this.progDraw, 'uHasBase'), params.hasBase ? 1 : 0);
     gl.uniform4fv(gl.getUniformLocation(this.progDraw, 'uBg'), new Float32Array(params.background));
     this.setRegionUniforms(this.progDraw, params);
     this.bindTex(this.progDraw, 'uSd', 0, this.sd!.tex);
     this.bindTex(this.progDraw, 'uLut', 1, this.lutTex);
     this.bindTex(this.progDraw, 'uCurve', 2, this.curveTex);
     this.bindTex(this.progDraw, 'uMask', 3, this.maskTex);
-    this.bindTex(this.progDraw, 'uBase', 4, this.baseTex);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     if (!useBloom) return;
