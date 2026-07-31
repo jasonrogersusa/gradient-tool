@@ -60,6 +60,10 @@ Two genuinely useful things came from that rewrite — **keep both**:
 
 ## 2. Ground truths — measured from `Refs/`, the plan must reproduce these
 
+> `Refs/` is local-only and not part of this repository — it holds third-party imagery gathered
+> as visual reference. The measurements below were taken from it and are reproduced here in full,
+> which is what the implementation is actually checked against.
+
 These numbers came from pixel-sampling the reference files. They are acceptance criteria, not
 suggestions.
 
@@ -298,7 +302,9 @@ any opacity/blend dilution control.
 - GL texture uploads on a scratch unit only (§4).
 - Async silhouette renders: own canvas per render + monotonically-increasing draw token; drop
   stale completions.
-- `Refs/` screenshot filenames contain U+202F (narrow no-break space) — glob, don't type them.
+- `Refs/` is git-ignored and not distributed (third-party reference imagery). Every number this
+  document cites was measured before it was excluded, so the spec is self-contained; but if you
+  want to re-measure, you need to put the reference files back yourself.
 - Dev server: harness cannot spawn under `~/Documents` (EPERM). Start vite from a shell
   (`npm run dev`, port 5178); `launch.json` is attach-only. Or relocate the project.
 - Spray: mesh/effect weights must not be gated by the falloff curve where the curve is ~0 at the

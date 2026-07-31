@@ -1,0 +1,27 @@
+# dependencies
+node_modules/
+
+# Visual reference material. Third-party imagery gathered for matching the
+# look; kept local and deliberately not redistributed. REBUILD.md cites these
+# by name and records every measurement taken from them, so the spec stands
+# on its own without the source files.
+Refs/
+
+# build output
+dist/
+*.tsbuildinfo
+
+# editor / OS
+.DS_Store
+.vscode/
+.idea/
+
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# env
+.env
+.env.local
+.env.*.local

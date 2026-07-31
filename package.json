@@ -2,7 +2,11 @@
   "name": "gradient-tool-v3",
   "private": true,
   "version": "0.1.0",
+  "description": "Heat-map style chromatic gradients applied to type and images, via a WebGL2 signed-distance-field renderer.",
   "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
